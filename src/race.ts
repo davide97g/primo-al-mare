@@ -59,6 +59,7 @@ export class Stream {
   // bot
   brain: { skill: number; greed: number; speed: number; think: number; lake: number; lakeT: number; noise: number; wob: number };
   cool = new Map<number, number>();
+  lakesSeen = new Set<number>(); // laghi diversi bevuti (rientrare nello stesso non conta)
   constructor(public id: number, public name: string, public color: number, public player: boolean, seed: number) {
     const r = rng(seed);
     const skill = 0.35 + r() * 0.65;
@@ -266,7 +267,10 @@ export class Race {
           s.drinking = 0.3;
           if (s.lakeT !== lk) {
             s.lakeT = lk;
-            s.stats.lakes++;
+            if (!s.lakesSeen.has(lk)) {
+              s.lakesSeen.add(lk);
+              s.stats.lakes++;
+            }
           }
           this.events.push({ t: "lake", a: s.id, lake: lk, v: take });
         }

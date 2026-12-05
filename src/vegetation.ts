@@ -171,10 +171,12 @@ export class Vegetation {
       this.group.add(nm, fm);
     });
 
-    // cespugli (sempre dettagliati, sono pochi triangoli)
-    const bushes = new THREE.InstancedMesh(bushGeo(), nearMat, opts.lite ? 1500 : 4000);
+    // cespugli: dettagliati vicino, una palla verde da 20 triangoli lontano (sono migliaia: senza, 4 milioni di triangoli)
+    const NB = opts.lite ? 1500 : 4000;
+    const bm = new Float32Array(NB * 16);
+    const bp = new Float32Array(NB * 2);
     let nb = 0;
-    for (let t = 0; t < 60000 && nb < bushes.count; t++) {
+    for (let t = 0; t < 60000 && nb < NB; t++) {
       const x = (r() * 2 - 1) * HALF * 0.92;
       const z = (r() * 2 - 1) * HALF * 0.92;
       const h = w.height(x, z);
@@ -183,13 +185,24 @@ export class Vegetation {
       if (Math.hypot(gx, gz) > 0.5) continue;
       const s = 0.6 + r() * 0.8;
       tmp.compose(pv.set(x, h - 0.1, z), q.setFromEuler(e.set(0, r() * 6.28, 0)), sc.set(s, s * (0.8 + r() * 0.4), s));
-      bushes.setMatrixAt(nb++, tmp);
+      tmp.toArray(bm, nb * 16);
+      bp[nb * 2] = x;
+      bp[nb * 2 + 1] = z;
+      nb++;
     }
-    bushes.count = nb;
-    bushes.castShadow = opts.shadows;
-    bushes.receiveShadow = opts.shadows;
-    bushes.computeBoundingSphere();
-    this.group.add(bushes);
+    const bushNear = new THREE.InstancedMesh(bushGeo(), nearMat, Math.max(1, nb));
+    bushNear.castShadow = opts.shadows;
+    bushNear.receiveShadow = opts.shadows;
+    bushNear.frustumCulled = false;
+    bushNear.count = 0;
+    const bushFar = new THREE.InstancedMesh(painted(new THREE.IcosahedronGeometry(0.75, 0).translate(0, 0.5, 0), 0x4a9a33).scale(2.2, 2.2, 2.2), farMat, Math.max(1, nb));
+    bushFar.frustumCulled = false;
+    bushFar.count = 0;
+    this.mats.push(bm.subarray(0, nb * 16));
+    this.pos.push(bp.subarray(0, nb * 2));
+    this.near.push(bushNear);
+    this.far.push(bushFar);
+    this.group.add(bushNear, bushFar);
     this.loadRocks(opts, r);
   }
 

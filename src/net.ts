@@ -23,7 +23,7 @@ export type RoomView = {
 export type Go = { map: MapId; seed: number; raceSeed: number; names: string[]; you: number; pre: number };
 export type MeStats = { st: Record<string, number>; endT: number; place: number; cause: "secco" | "assorbito" | null; by: number };
 
-type Snap = { t: number; x: Int16Array; z: Int16Array; a: Int16Array; m: Uint16Array; f: Uint8Array };
+type Snap = { t: number; at: number; x: Int16Array; z: Int16Array; a: Int16Array; m: Uint16Array; f: Uint8Array };
 
 function wsUrl() {
   const q = new URLSearchParams(location.search).get("server");
@@ -53,6 +53,7 @@ export class Net {
 
   connect(nick: string) {
     if (this.ws && this.ws.readyState <= 1) return;
+    this.over = false;
     const ws = new WebSocket(wsUrl());
     ws.binaryType = "arraybuffer";
     this.ws = ws;
@@ -63,10 +64,10 @@ export class Net {
     };
     ws.onmessage = (e) => this.message(e.data);
     ws.onclose = () => {
-      if (this.ws === ws) this.ws = null;
-      if (!this.over && this.room) this.onErr?.("Connessione persa");
+      const was = this.ws === ws;
+      if (was) this.ws = null;
+      if (was && !this.over) this.onErr?.(this.started ? "Connessione persa" : "Server non raggiungibile");
     };
-    ws.onerror = () => this.onErr?.("Server non raggiungibile");
   }
   close() {
     this.room = null;
@@ -84,7 +85,7 @@ export class Net {
       const dv = new DataView(d);
       if (dv.getUint8(0) !== 1) return;
       const n = (d.byteLength - 5) / 9;
-      const s: Snap = { t: dv.getFloat32(1, true), x: new Int16Array(n), z: new Int16Array(n), a: new Int16Array(n), m: new Uint16Array(n), f: new Uint8Array(n) };
+      const s: Snap = { t: dv.getFloat32(1, true), at: performance.now(), x: new Int16Array(n), z: new Int16Array(n), a: new Int16Array(n), m: new Uint16Array(n), f: new Uint8Array(n) };
       let o = 5;
       for (let i = 0; i < n; i++) {
         s.x[i] = dv.getInt16(o, true);
@@ -154,7 +155,8 @@ export class Net {
   }
 
   // porta la gara locale al tempo di rendering: posizioni interpolate, eventi e laghi arrivati fin qui
-  apply(race: Race, dt: number, onLakes: () => void) {
+  // steer: lo sterzo che il giocatore sta dando adesso (per prevedere il proprio torrente)
+  apply(race: Race, dt: number, onLakes: () => void, steer = 0) {
     if (!this.snaps.length) return;
     const target = this.latest - DELAY;
     if (this.renderT < -90) this.renderT = target;
@@ -180,7 +182,28 @@ export class Net {
       const st = fb & 3;
       const ox = s.x;
       const oz = s.z;
-      if (s.state === "run") {
+      if (s.state === "run" && id === race.meId) {
+        // il mio torrente: niente ritardo di interpolazione, l'ultimo stato del server spinto avanti fino a "adesso"
+        // con la sterzata che sto dando, poi una correzione morbida (così risponde subito e non scatta)
+        const L = this.snaps[this.snaps.length - 1];
+        const age = L.t > 0 ? Math.min(0.2, (performance.now() - L.at) / 1000 + 0.04) : 0;
+        const turn = 2.5 - 0.22 * Math.log2(1 + s.m * 4);
+        const ta = L.a[id] / 10000 + steer * turn * age;
+        const tx = L.x[id] / 10 + Math.cos(ta) * s.v * age;
+        const tz = L.z[id] / 10 + Math.sin(ta) * s.v * age;
+        const kk = Math.min(1, dt * 12);
+        let dA = ta - s.a;
+        dA = Math.atan2(Math.sin(dA), Math.cos(dA));
+        if (Math.hypot(tx - s.x, tz - s.z) > 12) {
+          s.x = tx;
+          s.z = tz;
+          s.a = ta;
+        } else {
+          s.x += (tx - s.x) * kk;
+          s.z += (tz - s.z) * kk;
+          s.a += dA * kk;
+        }
+      } else if (s.state === "run") {
         const x = (a.x[id] + (b.x[id] - a.x[id]) * k) / 10;
         const z = (a.z[id] + (b.z[id] - a.z[id]) * k) / 10;
         let da = (b.a[id] - a.a[id]) / 10000;
@@ -188,6 +211,10 @@ export class Net {
         s.a = a.a[id] / 10000 + da * k;
         s.x = x;
         s.z = z;
+      }
+      if (s.state === "run") {
+        const x = s.x;
+        const z = s.z;
         const m = (a.m[id] + (b.m[id] - a.m[id]) * k) / 10000;
         // un lago bevuto si vede come evento "lake": lo ricaviamo dalla crescita
         if (fb & 8 && m > s.m && race.t > 0) race.events.push({ t: "lake", a: id, lake: W.lakeAt(x, z), v: m - s.m });

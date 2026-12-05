@@ -1,0 +1,17 @@
+{
+  "name": "Primo al Mare",
+  "short_name": "Primo al Mare",
+  "description": "Battle royale di torrenti: bevi i laghi, taglia fuori i rivali, arriva primo al mare.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0b1d2a",
+  "theme_color": "#0b1d2a",
+  "lang": "it",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

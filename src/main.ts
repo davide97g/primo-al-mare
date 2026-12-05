@@ -340,7 +340,8 @@ net.onRoom = (r: RoomView) => {
     `<i class="bot">+ ${80 - r.players.length} bot</i>`;
   if (r.players.length > lastPlayers && lastPlayers > 0) sfx.rank(true);
   lastPlayers = r.players.length;
-  $("lobStart").hidden = r.pub || r.host !== me;
+  $("lobStart").hidden = r.pub ? r.players.length > 1 : r.host !== me;
+  $("lobStart").textContent = r.pub ? "Parti subito" : "Via!";
   $("lobCopy").hidden = r.pub;
   lobbyInfo();
   if (!r.pub && mapId !== r.map && r.host !== me) {
@@ -359,7 +360,11 @@ function lobbyInfo() {
     $("lobInfo").textContent = `${map} · ${r.players.length}/${r.max} persone · si parte tra ${left} s`;
   } else $("lobInfo").textContent = `${map} · ${r.host === r.you ? "scegli l'isola e dai il via" : "aspetta il via dell'host"}`;
 }
+net.onOver = () => {
+  if (online && (st === "play" || st === "count" || st === "intro") && !endShown) outT = 1;
+};
 net.onGo = (g: Go) => {
+  lostNet = false;
   $("lobby").hidden = true;
   sfx.ui();
   loading(() => {
@@ -367,9 +372,17 @@ net.onGo = (g: Go) => {
     startIntro();
   });
 };
+let lostNet = false;
 net.onErr = (msg: string) => {
-  if (online && st !== "menu") feed(`<em>${esc(msg)}</em>`);
-  else {
+  if (online && st !== "menu") {
+    feed(`<em>${esc(msg)}</em>`);
+    // a metà gara: si chiude con la schermata finale, non con una gara congelata
+    if (st !== "end" && st !== "watch" && !endShown) {
+      lostNet = true;
+      caption(esc(msg), true, 2);
+      outT = 1.6;
+    }
+  } else {
     $("lobby").hidden = false;
     $("lobTitle").textContent = "Online";
     $("lobInfo").textContent = msg;
@@ -583,7 +596,7 @@ function events() {
         fx.ring(a.x, 0, a.z, 18, a.color, 2.2);
         fx.ring(a.x, 0, a.z, 10, 0xffffff, 1.8, 0.3);
         if (a.id === P.id && st !== "menu") {
-          if (!race.autopilot && !Q.has("bot")) lastSubmit = submit(a.m * 1e6);
+          if ((!race.autopilot && !Q.has("bot")) || Q.has("prova-classifica")) lastSubmit = submit(a.m * 1e6);
           if (e.place === 1) {
             sfx.win();
             waterFireworks(a.x, a.z, [a.color, 0xffd21f, 0xffffff, 0xff5fa2, 0x7fe0ff], 16, 40);
@@ -644,7 +657,7 @@ function showEnd() {
   } else {
     r.textContent = `#${P.rank}`;
     r.className = "lose";
-    why.innerHTML = P.cause === "secco" ? "Sei rimasto a secco" : `Assorbito da ${tag(race.streams[P.by])}`;
+    why.innerHTML = P.alive && lostNet ? "Connessione persa" : P.alive ? "Gara chiusa" : P.cause === "secco" ? "Sei rimasto a secco" : `Assorbito da ${tag(race.streams[P.by >= 0 ? P.by : P.id])}`;
   }
   const t = P.endT;
   $("endStats").innerHTML = [
@@ -672,7 +685,8 @@ async function showBoard(mine: number) {
     (mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b><br>` : "") +
     `<b>Classifica · litri al mare</b><br>` +
     b.rows.map((r) => `<span class="${r.me ? "me" : ""}">${r.rank}. ${esc(shownName(r))} · ${r.score.toLocaleString("it-IT")} L</span>`).join("<br>") +
-    (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${b.me.score.toLocaleString("it-IT")} L</span>` : "");
+    (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${b.me.score.toLocaleString("it-IT")} L</span>` : "") +
+    (vgPlayer().nick ? "" : `<br><small>Scrivi il tuo nome nel menu per comparire in classifica</small>`);
 }
 function podium() {
   const sea = race.streams.filter((s) => s.state === "sea").sort((a, b) => a.place - b.place).slice(0, 3);
@@ -940,6 +954,7 @@ function updateLabels() {
       }
       if (cls === "prey" && Math.hypot(s.x - F.x, s.z - F.z) < 50) hint("prey", "Sei più grosso:<br><em>passagli sopra</em>");
     }
+    if (online && s.player && s.id !== race.meId) cls = (cls + " human").trim(); // una persona vera, non un bot
     if (el.className !== cls) el.className = cls;
     const txt = s.id === race.meId ? `${s.name} (tu)` : s.name;
     if (el.textContent !== txt) el.textContent = txt;
@@ -1003,7 +1018,7 @@ function frame(now: number) {
   const P = race.player;
 
   if (online && st !== "menu") {
-    net.apply(race, dt, () => scenery.syncLakes());
+    net.apply(race, dt, () => scenery.syncLakes(), st === "play" ? steerKey || steerTouch : 0);
     const me = net.me;
     if (me) {
       Object.assign(P.stats, me.st);
@@ -1068,10 +1083,6 @@ function frame(now: number) {
         stT = 0;
       }
     }
-    if (outT > 0) {
-      outT -= dt;
-      if (outT <= 0 && !endShown) showEnd();
-    }
     if (st === "end" || st === "watch") podium();
     // in spettatore: chi seguo è fuori? passa al primo in gara
     if (st === "watch" && !race.streams[focus].alive) {
@@ -1090,6 +1101,10 @@ function frame(now: number) {
       if (race.km(P) < 2.2) hint("sprint", "Ultimo tratto:<br><em>ondata!</em>");
       if (P.m < 0.1) hint("dry", "Stai <em>evaporando</em>:<br>cerca acqua!");
     }
+  }
+  if (outT > 0 && !paused) {
+    outT -= dt;
+    if (outT <= 0 && !endShown) showEnd();
   }
   const F = race.streams[focus];
   const alt = camera.position.y - world.surface(camera.position.x, camera.position.z);
@@ -1127,6 +1142,7 @@ function frame(now: number) {
 }
 
 // ---------- avvio ----------
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); // installabile sulla Home
 setTimeout(() => {
   build();
   $("loading").hidden = true;

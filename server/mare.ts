@@ -292,7 +292,8 @@ function onMessage(ws: WS, raw: string | Buffer) {
     }
     case "start": {
       const r = p.room;
-      if (r && !r.pub && r.host === p.pid) go(r);
+      // stanza con amici: l'host; partita veloce: chi è da solo in coda può partire subito coi bot
+      if (r && ((!r.pub && r.host === p.pid) || (r.pub && r.players.length === 1))) go(r);
       return;
     }
     case "in": {
