@@ -20,6 +20,8 @@ const M = process.env.MAP ? `&map=${process.env.MAP}` : "";
 const scenes: Record<string, { q: string; wait?: number; w?: number; h?: number }> = {
   menu: { q: "?mute", wait: 1500 },
   intro: { q: "?mute&intro", wait: 1800 },
+  intronp: { q: "?mute&intro&nopost", wait: 1800 },
+  intronb: { q: "?mute&intro&nobloom", wait: 1800 },
   dive: { q: "?mute&intro", wait: 5600 },
   start: { q: "?mute&play&bot", wait: 6500 },
   race: { q: "?mute&bot&t=14", wait: 2500 },

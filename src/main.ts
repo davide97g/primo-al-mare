@@ -5,6 +5,11 @@ import { Maps, relief } from "./map2d";
 import { EAT, RATIO, Race, Stream } from "./race";
 import { StreamView } from "./streams";
 import { FOG, buildScenery, type Scenery } from "./terrain";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { MAPS, World, type MapId } from "./world";
 
 const Q = new URLSearchParams(location.search);
@@ -16,7 +21,8 @@ const fmtL = (m: number) => Math.round(m * 1e6).toLocaleString("it-IT");
 
 // ---------- three ----------
 const canvas = $<HTMLCanvasElement>("c");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lite || devicePixelRatio < 2, powerPreference: "high-performance" });
+const usePost = !lite && !Q.has("nopost");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !usePost && (!lite || devicePixelRatio < 2), powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(devicePixelRatio, lite ? 1.6 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -27,10 +33,50 @@ scene.fog = new THREE.Fog(FOG, 250, 1500);
 scene.background = FOG;
 const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 9000);
 
+// post: bloom leggero, gradazione, vignetta, scia di velocità con l'ondata
+let composer: EffectComposer | null = null;
+let bloom: UnrealBloomPass | null = null;
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uBlur: { value: 0 }, uTime: { value: 0 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uBlur; varying vec2 vUv;
+    void main(){
+      vec2 c = vUv - vec2(0.5, 0.45);
+      vec4 col = texture2D(tDiffuse, vUv);
+      if (uBlur > 0.001) {
+        vec4 acc = col;
+        for (int i = 1; i < 8; i++) acc += texture2D(tDiffuse, vUv - c * float(i) * 0.012 * uBlur);
+        col = mix(col, acc / 8.0, smoothstep(0.08, 0.45, length(c)));
+      }
+      float l = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
+      col.rgb = mix(vec3(l), col.rgb, 1.12);
+      col.rgb *= 1.0 - smoothstep(0.45, 0.95, length(c * vec2(1.1, 1.0))) * 0.35;
+      gl_FragColor = col;
+    }`,
+});
+if (usePost) {
+  const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(16, 16), 0.32, 0.55, 0.92);
+  // niente NaN/infiniti nel bloom (altrimenti si allargano in quadrati neri)
+  composer.addPass(new ShaderPass({
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv);
+      if (!(c.r >= 0.0)) c.r = 0.0; if (!(c.g >= 0.0)) c.g = 0.0; if (!(c.b >= 0.0)) c.b = 0.0; c.rgb = min(c.rgb, vec3(40.0)); c.a = 1.0; gl_FragColor = c; }`,
+  }));
+  if (!Q.has("nobloom")) composer.addPass(bloom);
+  composer.addPass(grade);
+  composer.addPass(new OutputPass());
+}
+
 function resize() {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   renderer.setSize(w, h, false);
+  composer?.setPixelRatio(renderer.getPixelRatio());
+  composer?.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   view?.setPixelScale(h * renderer.getPixelRatio());
@@ -60,6 +106,7 @@ let boostTouch = false;
 let shake = 0;
 let endShown = false;
 let orbitA = 0;
+let roll = 0;
 const name = () => (($<HTMLInputElement>("name").value || "TU").trim().slice(0, 14) || "TU");
 
 function build() {
@@ -72,7 +119,7 @@ function build() {
   world = new World(mapId, seed);
   race = new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
   race.autopilot = Q.has("bot");
-  scenery = buildScenery(world, { shadows: renderer.shadowMap.enabled, lite });
+  scenery = buildScenery(world, race, { shadows: renderer.shadowMap.enabled, lite });
   view = new StreamView(race, world, scenery.fogMats);
   maps = new Maps(race, world);
   scene.add(scenery.group, view.group);
@@ -541,6 +588,9 @@ function updateCamera(dt: number) {
     camera.position.y += (Math.random() - 0.5) * shake;
   }
   camera.lookAt(camLook);
+  // leggero rollio in curva
+  roll += (-s.steer * 0.05 * Math.min(1, s.v / 12) - roll) * Math.min(1, dt * 3);
+  camera.rotateZ(roll);
   const fov = 60 + Math.min(14, s.v * 0.35) + (s.boost ? 6 : 0);
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 3);
   camera.updateProjectionMatrix();
@@ -705,7 +755,7 @@ function frame(now: number) {
   water(F.alive ? F.v : 0, F.w, st !== "menu" && F.alive && !paused);
   updateCamera(dt);
   view.update(dt, clock, camera.position);
-  scenery.update(clock, camera.position);
+  scenery.update(clock, camera.position, dt);
   // nebbia e ombre seguono la telecamera
   const cy = Math.max(0, camera.position.y - world.surface(camera.position.x, camera.position.z));
   const near = 220 + cy * 1.2;
@@ -725,7 +775,9 @@ function frame(now: number) {
     updateLabels();
     hud(dt);
   }
-  renderer.render(scene, camera);
+  grade.uniforms.uBlur.value += ((F.alive && F.boost && st !== "watch" ? 1 : 0) + Math.min(0.4, Math.max(0, F.v - 14) * 0.04) - grade.uniforms.uBlur.value) * Math.min(1, dt * 4);
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
 }
 
 // ---------- avvio ----------
@@ -740,6 +792,7 @@ setTimeout(() => {
     }
     scenery.syncLakes();
     maps.update(10);
+    scenery.wet.update(1, true);
   }
   if (Q.has("play") || Q.has("t")) {
     setState(Q.has("t") ? "play" : "count");
