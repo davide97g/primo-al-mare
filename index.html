@@ -59,8 +59,8 @@
       #count.pop { animation: pop 0.6s cubic-bezier(0.2, 1.7, 0.4, 1); }
       @keyframes pop { from { scale: 1.8; opacity: 0; } to { scale: 1; opacity: 1; } }
       #toasts { position: absolute; left: 50%; top: 58%; translate: -50% 0; display: grid; justify-items: center; gap: 4px; }
-      #toasts div { font-size: clamp(16px, 3.4vmin, 26px); animation: rise 1.4s ease-out forwards; white-space: nowrap; }
-      #toasts .bad { color: #ffc0c6; }
+      #toasts div { font-size: clamp(16px, 3.4vmin, 26px); animation: rise 1.4s ease-out forwards; white-space: nowrap; padding: 2px 12px 4px; border-radius: 12px; background: rgba(11, 29, 42, 0.55); text-shadow: 0 2px 0 var(--ink); }
+      #toasts .bad { color: #fff; background: rgba(255, 77, 94, 0.85); }
       @keyframes rise { 0% { opacity: 0; translate: 0 14px; scale: 0.8; } 12% { opacity: 1; translate: 0 0; scale: 1.06; } 75% { opacity: 1; } 100% { opacity: 0; translate: 0 -30px; } }
       #labels { position: fixed; inset: 0 0 var(--pad-h) 0; pointer-events: none; z-index: 2; overflow: hidden; }
       #labels div { position: absolute; left: 0; top: 0; font-size: 11.5px; font-weight: 700; white-space: nowrap; padding: 1px 6px 2px; border-radius: 6px; background: rgba(11, 29, 42, 0.45); translate: -50% -100%; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5); }
