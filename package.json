@@ -7,7 +7,10 @@
     "dev": "bun run build && bunx serve dist -l 5411",
     "check": "tsc --noEmit",
     "sim": "bun tools/sim.ts",
-    "shot": "bun run build && bun tools/shot.ts"
+    "shot": "bun run build && bun tools/shot.ts",
+    "server": "bun server/mare.ts",
+    "server:build": "bun build server/mare.ts --target=bun --minify --outfile server-dist/mare.js",
+    "online": "bun tools/online.ts"
   },
   "dependencies": {
     "three": "0.170.0"

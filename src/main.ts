@@ -13,12 +13,15 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { MAPS, World, type MapId } from "./world";
+import { Net, type Go, type RoomView } from "./net";
+import { board as fetchBoard, player as vgPlayer, setNick, shownName, submit } from "./scores";
 
 const Q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hasPad = matchMedia("(pointer: coarse)").matches || Q.has("touch");
 const lite = hasPad || Q.has("lite");
 if (hasPad) document.body.classList.add("has-pad");
+if (Q.has("cover")) document.body.classList.add("cover"); // foto per copertine: niente interfaccia
 const fmtL = (m: number) => Math.round(m * 1e6).toLocaleString("it-IT");
 
 // ---------- three ----------
@@ -117,15 +120,18 @@ let shake = 0;
 let endShown = false;
 let orbitA = 0;
 let roll = 0;
+let online: Go | null = null; // gara online in corso (null: offline o menu)
+const net = new Net();
 const name = () => (($<HTMLInputElement>("name").value || "TU").trim().slice(0, 14) || "TU");
 
-function build() {
+function build(go: Go | null = null) {
+  online = go;
   if (scenery) {
     scene.remove(scenery.group, view.group, veg.group, fx.group);
     for (const g of [scenery.group, view.group, veg.group, fx.group]) disposeGroup(g);
   }
-  world = new World(mapId, seed);
-  race = new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
+  world = go ? new World(go.map, go.seed) : new World(mapId, seed);
+  race = go ? new Race(world, go.names, go.raceSeed, go.you) : new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
   race.autopilot = Q.has("bot");
   scenery = buildScenery(world, race, { shadows: renderer.shadowMap.enabled, lite });
   view = new StreamView(race, world, scenery.fogMats);
@@ -186,6 +192,7 @@ function menu() {
     b.onclick = () => {
       if (mapId === m.id) return;
       mapId = m.id;
+      if (net.room && !net.room.pub && net.room.host === net.room.you) net.send({ t: "map", map: mapId, seed: Number(localStorage.getItem("pam-seed-" + mapId) ?? 1) });
       seed = Number(localStorage.getItem("pam-seed-" + mapId) ?? 1);
       localStorage.setItem("pam-map", mapId);
       box.querySelectorAll(".map").forEach((x) => x.classList.toggle("sel", x === b));
@@ -229,7 +236,8 @@ function loading(fn: () => void) {
 }
 $("play").onclick = () => {
   unlock();
-  localStorage.setItem("pam-name", name());
+  saveName();
+  if (net.room) leaveLobby();
   sfx.ui();
   loading(() => {
     build();
@@ -246,20 +254,126 @@ $("reroll").onclick = () => {
     thumbs();
   });
 };
-$<HTMLInputElement>("name").value = localStorage.getItem("pam-name") ?? "";
+$<HTMLInputElement>("name").value = localStorage.getItem("pam-name") ?? vgPlayer().nick ?? "";
+function saveName() {
+  localStorage.setItem("pam-name", name());
+  if ($<HTMLInputElement>("name").value.trim()) setNick(name());
+}
 $("again").onclick = () => {
   unlock();
+  if (online) {
+    // ancora online: si torna al menu (gara dimostrativa) e si cerca subito un'altra partita
+    loading(() => {
+      build();
+      setState("menu");
+      menu();
+      goOnline({ t: "quick" });
+    });
+    return;
+  }
   loading(() => {
     build();
     startIntro();
   });
 };
 $("toMenu").onclick = () => {
+  if (online) net.send({ t: "leave" });
   loading(() => {
     build();
     setState("menu");
     menu();
   });
+};
+
+// ---------- online: sala d'attesa ----------
+let roomAt = 0;
+function goOnline(m: unknown) {
+  unlock();
+  saveName();
+  sfx.ui();
+  // agli altri va il nick vero (vuoto: "anonimo"), mai il "TU" di comodo
+  const nick = $<HTMLInputElement>("name").value.trim().slice(0, 14);
+  net.connect(nick);
+  net.send({ t: "nick", nick });
+  net.send(m);
+  $("lobby").hidden = false;
+  $("lobTitle").textContent = "Collegamento…";
+  $("lobInfo").textContent = "";
+  $("lobPlayers").innerHTML = "";
+}
+function leaveLobby() {
+  net.send({ t: "leave" });
+  net.room = null;
+  $("lobby").hidden = true;
+}
+$("quick").onclick = () => goOnline({ t: "quick" });
+$("create").onclick = () => goOnline({ t: "create", map: mapId, seed });
+$("joinBtn").onclick = () => {
+  const c = $<HTMLInputElement>("code").value.trim().toUpperCase();
+  if (c.length === 4) goOnline({ t: "join", code: c });
+};
+$("lobLeave").onclick = () => {
+  sfx.ui();
+  leaveLobby();
+};
+$("lobStart").onclick = () => {
+  sfx.ui();
+  net.send({ t: "start" });
+};
+$("lobCopy").onclick = () => {
+  const r = net.room;
+  if (!r?.code) return;
+  navigator.clipboard?.writeText(`${location.origin}${location.pathname}?stanza=${r.code}`).catch(() => {});
+  $("lobCopy").textContent = "Copiato!";
+  setTimeout(() => ($("lobCopy").textContent = "Copia link"), 1500);
+};
+let lastPlayers = 0;
+net.onRoom = (r: RoomView) => {
+  roomAt = performance.now();
+  $("lobby").hidden = false;
+  $("lobby").dataset.pub = r.pub ? "1" : "0";
+  const mapName = MAPS.find((m) => m.id === r.map)?.name ?? "";
+  $("lobTitle").innerHTML = r.pub ? "Partita veloce" : `Stanza <em>${r.code}</em>`;
+  const me = r.you;
+  $("lobPlayers").innerHTML =
+    r.players.map((p) => `<i class="${p.pid === me ? "me" : ""}">${esc(p.nick || "anonimo")}${p.pid === r.host && !r.pub ? " ★" : ""}</i>`).join("") +
+    `<i class="bot">+ ${80 - r.players.length} bot</i>`;
+  if (r.players.length > lastPlayers && lastPlayers > 0) sfx.rank(true);
+  lastPlayers = r.players.length;
+  $("lobStart").hidden = r.pub || r.host !== me;
+  $("lobCopy").hidden = r.pub;
+  lobbyInfo();
+  if (!r.pub && mapId !== r.map && r.host !== me) {
+    // l'isola la sceglie l'host
+    mapId = r.map;
+    document.querySelectorAll("#maps .map").forEach((x, i) => x.classList.toggle("sel", MAPS[i].id === mapId));
+  }
+  $("lobInfo").dataset.map = mapName;
+};
+function lobbyInfo() {
+  const r = net.room;
+  if (!r) return;
+  const map = $("lobInfo").dataset.map ?? "";
+  if (r.pub) {
+    const left = Math.max(0, Math.ceil(((r.startIn ?? 0) - (performance.now() - roomAt)) / 1000));
+    $("lobInfo").textContent = `${map} · ${r.players.length}/${r.max} persone · si parte tra ${left} s`;
+  } else $("lobInfo").textContent = `${map} · ${r.host === r.you ? "scegli l'isola e dai il via" : "aspetta il via dell'host"}`;
+}
+net.onGo = (g: Go) => {
+  $("lobby").hidden = true;
+  sfx.ui();
+  loading(() => {
+    build(g);
+    startIntro();
+  });
+};
+net.onErr = (msg: string) => {
+  if (online && st !== "menu") feed(`<em>${esc(msg)}</em>`);
+  else {
+    $("lobby").hidden = false;
+    $("lobTitle").textContent = "Online";
+    $("lobInfo").textContent = msg;
+  }
 };
 $("watch").onclick = () => {
   sfx.ui();
@@ -283,7 +397,7 @@ function startIntro() {
   sfx.whooshIntro();
 }
 function skipIntro() {
-  if (st === "intro") startCount();
+  if (st === "intro" && !online) startCount();
 }
 let lastCount = -1;
 function startCount() {
@@ -344,6 +458,7 @@ function where(x: number, z: number): [number, number] {
   return [Math.max(-1, Math.min(1, wv.x)), Math.max(0, 1 - d / 260)];
 }
 function slowmo(to: number, dur: number) {
+  if (online) return; // online il tempo è quello del server
   slowTo = to;
   slowT = dur;
 }
@@ -417,6 +532,7 @@ function events() {
       }
       case "bump": {
         const a = race.streams[e.a];
+        if (a.id !== F.id) break;
         sfx.bump();
         shake = Math.max(shake, 0.3);
         fx.ring(a.x, a.y, a.z, 4 + a.w, 0xffffff, 0.7);
@@ -467,6 +583,7 @@ function events() {
         fx.ring(a.x, 0, a.z, 18, a.color, 2.2);
         fx.ring(a.x, 0, a.z, 10, 0xffffff, 1.8, 0.3);
         if (a.id === P.id && st !== "menu") {
+          if (!race.autopilot && !Q.has("bot")) lastSubmit = submit(a.m * 1e6);
           if (e.place === 1) {
             sfx.win();
             waterFireworks(a.x, a.z, [a.color, 0xffd21f, 0xffffff, 0xff5fa2, 0x7fe0ff], 16, 40);
@@ -508,6 +625,7 @@ function flash(kind: "hurt" | "good" | "win") {
 }
 
 let outT = -1;
+let lastSubmit: Promise<unknown> | null = null;
 function playerOut() {
   outT = 2.2;
 }
@@ -538,6 +656,23 @@ function showEnd() {
     .map(([a, b]) => `<div>${a}<b>${b}</b></div>`)
     .join("");
   podium();
+  $("again").textContent = online ? "Ancora online" : "Rigioca";
+  $("toMenu").textContent = online ? "Menu" : "Cambia mappa";
+  showBoard(P.state === "sea" ? Math.round(P.m * 1e6) : 0);
+}
+// classifica della serie: i litri portati al mare (nick veri)
+async function showBoard(mine: number) {
+  const el = $("board");
+  el.innerHTML = mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b>` : "";
+  if (lastSubmit) await lastSubmit.catch(() => {});
+  lastSubmit = null;
+  const b = await fetchBoard(5);
+  if (!b || !b.rows.length) return;
+  el.innerHTML =
+    (mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b><br>` : "") +
+    `<b>Classifica · litri al mare</b><br>` +
+    b.rows.map((r) => `<span class="${r.me ? "me" : ""}">${r.rank}. ${esc(shownName(r))} · ${r.score.toLocaleString("it-IT")} L</span>`).join("<br>") +
+    (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${b.me.score.toLocaleString("it-IT")} L</span>` : "");
 }
 function podium() {
   const sea = race.streams.filter((s) => s.state === "sea").sort((a, b) => a.place - b.place).slice(0, 3);
@@ -572,7 +707,7 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     bigMap(!bigOn);
   }
-  if ((k === "p" || k === "escape") && (st === "play" || st === "count")) {
+  if ((k === "p" || k === "escape") && (st === "play" || st === "count") && !online) {
     paused = !paused;
     caption(paused ? "Pausa" : "");
   }
@@ -806,7 +941,7 @@ function updateLabels() {
       if (cls === "prey" && Math.hypot(s.x - F.x, s.z - F.z) < 50) hint("prey", "Sei più grosso:<br><em>passagli sopra</em>");
     }
     if (el.className !== cls) el.className = cls;
-    const txt = s.player ? `${s.name} (tu)` : s.name;
+    const txt = s.id === race.meId ? `${s.name} (tu)` : s.name;
     if (el.textContent !== txt) el.textContent = txt;
   }
   for (let i = n; i < labels.length; i++) labels[i].hidden = true;
@@ -867,12 +1002,25 @@ function frame(now: number) {
   hintGap = Math.max(0, hintGap - dt);
   const P = race.player;
 
+  if (online && st !== "menu") {
+    net.apply(race, dt, () => scenery.syncLakes());
+    const me = net.me;
+    if (me) {
+      Object.assign(P.stats, me.st);
+      if (me.place) P.place = me.place;
+      if (me.endT) P.endT = me.endT;
+      if (me.cause) P.cause = me.cause;
+      if (me.by >= 0) P.by = me.by;
+    }
+    if (st === "play" && P.alive) net.input(steerKey || steerTouch, boostKey || boostTouch, dt);
+  }
+  if (!online && net.room && st === "menu") lobbyInfo();
   if (st === "intro") {
     if (stT > 3.4 && stT - dt <= 3.4) caption("L'obiettivo?<br><em>Primo al mare</em>");
-    if (stT > 6.6) startCount();
+    if (online ? net.started && net.latest > -3.65 : stT > 6.6) startCount();
   }
   if (st === "count") {
-    const n = 3 - Math.floor(stT);
+    const n = online ? (net.latest >= 0 ? 0 : Math.ceil(-net.latest)) : 3 - Math.floor(stT);
     if (n !== lastCount) {
       lastCount = n;
       const el = $("count");
@@ -882,7 +1030,7 @@ function frame(now: number) {
       el.classList.add("pop");
       sfx.beep(n <= 0);
     }
-    if (stT > 3.6) {
+    if (online ? net.latest > 0.45 : stT > 3.6) {
       setState("play");
       caption("Scendi a valle.<br>In salita <em>evapori</em>", true, 3);
     }
@@ -890,14 +1038,16 @@ function frame(now: number) {
   const running = (st === "play" || st === "end" || st === "watch" || st === "menu") && !paused;
   if (running) {
     P.steer = steerKey || steerTouch;
-    P.boost = (boostKey || boostTouch) && P.m > 0.12;
-    acc += sdt;
-    let k = 0;
-    while (acc >= DT && k++ < 4) {
-      race.step(DT);
-      acc -= DT;
+    if (!online) {
+      P.boost = (boostKey || boostTouch) && P.m > 0.12;
+      acc += sdt;
+      let k = 0;
+      while (acc >= DT && k++ < 4) {
+        race.step(DT);
+        acc -= DT;
+      }
+      if (k >= 4) acc = 0;
     }
-    if (k >= 4) acc = 0;
     events();
     scenery.syncLakes();
     maps.update(dt);
@@ -997,6 +1147,11 @@ setTimeout(() => {
   else {
     setState("menu");
     menu();
+    const code = Q.get("stanza");
+    if (code && /^[A-Za-z]{4}$/.test(code)) {
+      $<HTMLInputElement>("code").value = code.toUpperCase();
+      goOnline({ t: "join", code: code.toUpperCase() });
+    }
   }
   requestAnimationFrame(frame);
 }, 20);

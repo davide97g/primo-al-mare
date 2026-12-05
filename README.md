@@ -27,3 +27,17 @@ bun run shot    # screenshot in Chromium headless (shots/)
 Comandi: ← → o A D sterzi, SPAZIO ondata, M mappa, P pausa. Telefono: cursore e tasto ONDATA nella barra sotto.
 Per i test: `?map=isola|catena|laghi`, `?seed=N`, `?bot` (pilota automatico), `?play` (salta il menu), `?intro`,
 `?t=S` (salta avanti S secondi), `?touch`, `?mute`, `?lite`, `?noshadow`, `?cam=x,y,z,tx,ty,tz`.
+
+## Online
+
+La gara gira sul server (`server/mare.ts`, autorevole): i client mandano solo sterzo e ondata e ricevono 15 stati al
+secondo (9 byte a torrente), interpolati con 120 ms di ritardo. **Online** = partita veloce (stanza pubblica, parte dopo
+20 s o con 16 persone, i bot riempiono gli 80 posti); **Stanza con amici** = codice di 4 lettere, link `?stanza=CODE`,
+l'host sceglie l'isola e dà il via. Chi esce lascia il torrente a un bot.
+
+- `bun run server` (porta 8799) e `bun run online`: prova con due client finti; `bun tools/online-shot.ts`: due browser
+  headless nella stessa stanza.
+- Sul sito: `bun run server:build`, poi copia `server-dist/mare.js` in `videogiochi/mare/primo-al-mare.js` e `dist/` in
+  `videogiochi/public/primo-al-mare/` (servizio `mare` nel compose, nginx `/mare/`).
+- Classifica della serie (`primo-al-mare`): i litri che porti al mare, vince il più alto. `?cover` nasconde
+  l'interfaccia per le foto.

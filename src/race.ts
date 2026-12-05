@@ -101,8 +101,12 @@ export class Race {
   private pHash = new Map<number, number[]>();
   private rankT = 0;
   autopilot = false;
+  meId = -1; // il torrente di chi guarda (-1 sul server)
+  humanIds: number[] = []; // torrenti guidati da persone, nell'ordine di `humans`
 
-  constructor(public world: World, playerName = "TU", seed = 1) {
+  // humans: i nomi dei giocatori veri (offline uno solo); me: quale di loro sono io (-1: nessuno, il server)
+  constructor(public world: World, humans: string[] | string = "TU", seed = 1, me = 0) {
+    if (typeof humans === "string") humans = [humans];
     const r = rng(seed * 101 + 9);
     const nicks = [...NICKS];
     for (let i = nicks.length - 1; i > 0; i--) {
@@ -111,12 +115,26 @@ export class Race {
     }
     const sp = world.spawns;
     // il giocatore parte da una partenza nella media
+    // le persone partono attorno alla mediana: nessuno ha la partenza più corta, nessuno la più lunga
     const order = sp.map((s, i) => [world.costAt(s.x, s.z), i] as const).sort((a, b) => a[0] - b[0]);
-    const pIdx = order[Math.floor(order.length * 0.5)][1];
+    const who = new Map<number, number>();
+    for (let k = 0; k < humans.length && k < sp.length; k++) {
+      let j = Math.floor(order.length * 0.5) + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2;
+      j = Math.max(0, Math.min(order.length - 1, j));
+      while (who.has(order[j][1])) j = (j + 1) % order.length;
+      who.set(order[j][1], k);
+    }
+    this.humanIds = new Array(Math.min(humans.length, sp.length));
     for (let i = 0; i < sp.length; i++) {
-      const isP = i === pIdx;
-      const col = isP ? PLAYER_COLOR : hsl(HUES[i % HUES.length] + (r() - 0.5) * 24, 0.85, 0.62 + r() * 0.08);
-      const s = new Stream(i, isP ? playerName : nicks[i % nicks.length], col, isP, seed * 1000 + i);
+      const k = who.get(i);
+      const isP = k !== undefined;
+      const hue = hsl(HUES[i % HUES.length] + (r() - 0.5) * 24, 0.85, 0.62 + r() * 0.08);
+      const col = isP && k === me ? PLAYER_COLOR : hue;
+      const s = new Stream(i, isP ? humans[k] : nicks[i % nicks.length], col, isP, seed * 1000 + i);
+      if (isP) {
+        this.humanIds[k] = i;
+        if (k === me) this.meId = i;
+      }
       s.x = sp[i].x;
       s.z = sp[i].z;
       const [gx, gz] = world.gradient(s.x, s.z);
@@ -137,7 +155,7 @@ export class Race {
   }
 
   get player() {
-    return this.streams.find((s) => s.player)!;
+    return this.streams[this.meId] ?? this.streams[0];
   }
   width(m: number) {
     return 1.3 + 3.1 * Math.sqrt(m);
@@ -149,7 +167,7 @@ export class Race {
     return Math.floor((x + HALF) / 12) * 4096 + Math.floor((z + HALF) / 12);
   }
 
-  private record(s: Stream, force = false) {
+  record(s: Stream, force = false) {
     if (s.n >= MAXP) return;
     if (!force && s.n > 0) {
       const o = (s.n - 1) * 4;
@@ -196,7 +214,8 @@ export class Race {
     const W = this.world;
     for (const s of this.streams) {
       if (!s.alive) continue;
-      if (!s.player || this.autopilot) this.think(s, dt);
+      const auto = !s.player || (this.autopilot && s.id === this.meId);
+      if (auto) this.think(s, dt);
       // fisica
       const [gx, gz] = W.gradient(s.x, s.z);
       const dx = Math.cos(s.a);
@@ -215,7 +234,7 @@ export class Race {
       const gm = Math.hypot(gx, gz);
       if (gm > 0.02) {
         const down = Math.atan2(-gz, -gx);
-        const pull = (s.player && !this.autopilot ? (Math.abs(s.steer) > 0.1 ? 0.45 : 1.1) : 0.8) * Math.min(gm, 1.2);
+        const pull = (!auto ? (Math.abs(s.steer) > 0.1 ? 0.45 : 1.1) : 0.8) * Math.min(gm, 1.2);
         s.a = wrap(s.a + wrap(down - s.a) * pull * dt);
       }
       const turn = 2.5 - 0.22 * big;
@@ -359,6 +378,15 @@ export class Race {
         done = true;
         return true;
       });
+    }
+  }
+
+  // classifica ricalcolata ogni tanto (online la simulazione non gira qui)
+  ranksSoon(dt: number) {
+    this.rankT -= dt;
+    if (this.rankT <= 0) {
+      this.rankT = 0.25;
+      this.ranks();
     }
   }
 
