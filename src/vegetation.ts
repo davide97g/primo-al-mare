@@ -9,7 +9,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { treeVariants } from "./models/trees";
 import { fbm, rng, simplex } from "./noise";
 import { GLSL_NOISE } from "./terrain";
-import { HALF, World } from "./world";
+import { HALF, World, look } from "./world";
 
 const WIND_VS = /* glsl */ `#include <begin_vertex>
 #ifdef USE_INSTANCING
@@ -100,7 +100,7 @@ export class Vegetation {
     const r = rng(w.seed * 77 + 1);
     const nF = simplex(w.seed * 5 + 23);
     const nS = simplex(w.seed * 5 + 31);
-    const total = opts.lite ? 9000 : 17000;
+    const total = Math.round((opts.lite ? 9000 : 17000) * look(w.map).trees);
     const bins: number[][] = V.map(() => []);
     const tmp = new THREE.Matrix4();
     const q = new THREE.Quaternion();

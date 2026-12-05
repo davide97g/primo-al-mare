@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { fbm, rng, simplex } from "./noise";
 import { MAXP, Race } from "./race";
-import { CELL, HALF, N, SIZE, World } from "./world";
+import { CELL, HALF, N, SIZE, World, look } from "./world";
 
 export const FOG = new THREE.Color(0xcfe0ea);
 export const SUN_DIR = new THREE.Vector3(0.45, 0.62, 0.28).normalize();
@@ -193,7 +193,17 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
-  const tU = { uWet: { value: wet.tex }, uRed: { value: w.map === "catena" ? 1 : 0 }, uTime: time, ...common };
+  const lk = look(w.map);
+  const tU = {
+    uWet: { value: wet.tex },
+    uRed: { value: lk.red },
+    uGrassT: { value: new THREE.Vector3(...lk.grass) },
+    uRockT: { value: new THREE.Vector3(...lk.rock) },
+    uSnowS: { value: lk.snow },
+    uSandS: { value: lk.sand },
+    uTime: time,
+    ...common,
+  };
   terrainMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, tU);
     sh.vertexShader = sh.vertexShader
@@ -204,7 +214,7 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
         "#include <common>",
         `#include <common>
         varying vec3 vWP; varying vec3 vWN;
-        uniform sampler2D uWet; uniform float uRed; uniform float uHalf; uniform float uSize; uniform float uMaxH;
+        uniform sampler2D uWet; uniform float uRed; uniform vec3 uGrassT; uniform vec3 uRockT; uniform float uSnowS; uniform float uSandS; uniform float uHalf; uniform float uSize; uniform float uMaxH;
         ${GLSL_NOISE}
         float gRock; float gWet; float gSnow; float gSand;
         vec3 biome(vec3 P, vec3 N, vec3 vc){
@@ -218,17 +228,19 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
           grass *= 0.84 + 0.24 * n3 + 0.12 * (n4 - 0.5);
           grass = mix(grass, vec3(0.17, 0.3, 0.12), vc.g * 0.6);
           grass = mix(grass, vec3(0.4, 0.55, 0.27), smoothstep(0.42, 0.66, hn) * 0.6);
+          grass *= uGrassT;
           vec3 rock = mix(vec3(0.58, 0.53, 0.48), vec3(0.4, 0.37, 0.35), n2);
           float strata = sin(h * 0.85 + n1 * 9.0 + n2 * 5.0 + n3 * 1.6) * 0.5 + 0.5;
           float far = smoothstep(120.0, 600.0, length(cameraPosition - P));
           rock *= 0.86 + (0.18 * strata + 0.06 * (n4 - 0.5)) * (1.0 - far * 0.8);
-          rock = mix(rock, vec3(0.66, 0.38, 0.27), uRed * smoothstep(0.35, 0.7, n1) * 0.8);
+          rock *= uRockT;
+          rock = mix(rock, vec3(0.66, 0.38, 0.27), min(1.0, uRed * smoothstep(0.35, 0.7, n1) * 0.8));
           gRock = max(smoothstep(0.55, 0.9, g + (n2 - 0.5) * 0.4), smoothstep(0.64, 0.76, hn + (n1 - 0.5) * 0.14));
           vec3 col = mix(grass, rock, gRock);
           col = mix(col, vec3(0.56, 0.48, 0.37), smoothstep(0.32, 0.55, g) * (1.0 - gRock) * 0.55 * n3);
-          gSnow = smoothstep(0.71, 0.79, hn + (n1 - 0.5) * 0.12) * smoothstep(0.55, 0.8, ny + n3 * 0.15);
+          gSnow = smoothstep(0.71, 0.79, hn - uSnowS + (n1 - 0.5) * 0.12) * smoothstep(0.55, 0.8, ny + n3 * 0.15);
           col = mix(col, vec3(0.94, 0.96, 0.99), gSnow);
-          gSand = (1.0 - smoothstep(1.4, 3.6, h + (n2 - 0.5) * 3.0));
+          gSand = (1.0 - smoothstep(1.4, 3.6, h - uSandS * 2.5 + (n2 - 0.5) * 3.0));
           col = mix(col, mix(vec3(0.86, 0.79, 0.6), vec3(0.94, 0.89, 0.72), n3), gSand);
           col = mix(col, vec3(0.62, 0.57, 0.44), (1.0 - smoothstep(-0.8, 0.4, h)));
           col = mix(col, vec3(0.48, 0.44, 0.34), vc.b * 0.85);
@@ -571,6 +583,7 @@ function buildGrass(hTex: THREE.Texture, lakeMask: THREE.Texture, wetTex: THREE.
       uLake: { value: lakeMask },
       uWet: { value: wetTex },
       uCam: { value: new THREE.Vector2() },
+      uGrassT: { value: new THREE.Vector3(...look(w.map).grass) },
       uR: { value: R },
       uTime: time,
       uHalf: { value: HALF },
@@ -580,7 +593,7 @@ function buildGrass(hTex: THREE.Texture, lakeMask: THREE.Texture, wetTex: THREE.
       ...fogUniforms(),
     },
     vertexShader: /* glsl */ `
-      uniform sampler2D uH; uniform sampler2D uLake; uniform sampler2D uWet; uniform vec2 uCam; uniform float uR; uniform float uTime;
+      uniform sampler2D uH; uniform sampler2D uLake; uniform sampler2D uWet; uniform vec2 uCam; uniform vec3 uGrassT; uniform float uR; uniform float uTime;
       uniform float uHalf; uniform float uSize; uniform float uMaxH;
       attribute vec2 aOff; attribute vec3 aRnd;
       varying float vY; varying vec3 vW; varying vec3 vTint;
@@ -610,7 +623,7 @@ function buildGrass(hTex: THREE.Texture, lakeMask: THREE.Texture, wetTex: THREE.
         vW = p;
         float n1 = fbm3(wxz * 0.011);
         vTint = mix(vec3(0.33, 0.57, 0.17), vec3(0.62, 0.68, 0.27), smoothstep(0.32, 0.72, n1)) * (0.85 + aRnd.x * 0.3);
-        vTint = mix(vTint, vec3(0.4, 0.55, 0.27), smoothstep(0.42, 0.66, hn) * 0.6);
+        vTint = mix(vTint, vec3(0.4, 0.55, 0.27), smoothstep(0.42, 0.66, hn) * 0.6) * uGrassT;
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`,
     fragmentShader: /* glsl */ `

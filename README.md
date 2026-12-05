@@ -3,9 +3,13 @@
 Battle royale di torrenti, da un trailer di "giochi che vorrei esistessero" visto su Instagram. Ogni corso d'acqua è
 un giocatore: 80 torrenti partono dalle cime di un'isola, l'acqua scende da sola a valle, chi arriva per primo al mare
 vince. Bevi laghi e pozzanghere per crescere; se sei più grosso passi sopra gli altri e rubi acqua, se sbatti contro
-uno molto più grosso ti assorbe; in salita e con l'ondata evapori, e se resti a secco sei fuori. Per ora solo bot.
+uno molto più grosso ti assorbe; in salita e con l'ondata evapori, e se resti a secco sei fuori. Contro i bot o online.
 
-- `src/world.ts`: l'isola procedurale con seme (tre mappe: Isola dei Picchi, Catena del Drago, Altopiano dei Laghi),
+Gioca: https://videogiochi.davideghiotto.it/primo-al-mare/
+
+- `src/world.ts`: l'isola procedurale con seme. Dieci forme, ognuna con colori, neve, sabbia e boschi suoi (`look`):
+  Isola dei Picchi, Catena del Drago, Altopiano dei Laghi, Il Vulcano, L'Anello, Il Gran Canyon, Le Terrazze, Terra
+  dei Fiordi, Le Due Sorelle, L'Arcipelago. Poi
   laghi trovati riempiendo le conche (priority flood), campo "distanza dal mare" (Dijkstra, la salita costa), pozzanghere,
   partenze alla stessa distanza dal mare.
 - `src/race.ts`: la gara, logica pura: fisica dell'acqua (pendenza, trascinamento a valle, evaporazione), laghi che si
@@ -14,7 +18,10 @@ uno molto più grosso ti assorbe; in salita e con l'ondata evapori, e se resti a
 - `src/terrain.ts`: terreno a colori per quota e pendenza, mare con bassi fondali e schiuma sulla riva, laghi che
   calano mentre li bevi, boschi e massi instanziati, cielo.
 - `src/streams.ts`: un nastro d'acqua per torrente che scorre e si allarga, testa schiumosa, spruzzi.
-- `src/map2d.ts`: rilievo 2D, minimappa (direzione in alto) e mappa grande con tutti i corsi.
+- `src/map2d.ts`: rilievo 2D, minimappa (direzione in alto) e mappa grande con tutti i corsi. Le miniature del menu
+  (seme 1) sono già pronte in `public/maps/`: `bun tools/thumbs.ts 200` le rifà dopo aver toccato le forme.
+- `src/daily.ts`: l'isola del giorno (ora di Roma): ogni 10 giorni tutte e 10 le isole in ordine rimescolato, con un
+  seme suo. È quella della partita veloce online e l'unica che conta in classifica; le altre sono allenamento.
 - `src/audio.ts`: tutto Web Audio (scroscio, glu-glu, tagli, fanfara, tappeto).
 
 ```sh
@@ -25,7 +32,7 @@ bun run shot    # screenshot in Chromium headless (shots/)
 ```
 
 Comandi: ← → o A D sterzi, SPAZIO ondata, M mappa, P pausa. Telefono: cursore e tasto ONDATA nella barra sotto.
-Per i test: `?map=isola|catena|laghi`, `?seed=N`, `?bot` (pilota automatico), `?play` (salta il menu), `?intro`,
+Per i test: `?map=<id>` (allenamento), `?seed=N`, `?bot` (pilota automatico), `?play` (salta il menu), `?intro`,
 `?t=S` (salta avanti S secondi), `?touch`, `?mute`, `?lite`, `?noshadow`, `?cam=x,y,z,tx,ty,tz`.
 
 ## Online
@@ -39,5 +46,6 @@ l'host sceglie l'isola e dà il via. Chi esce lascia il torrente a un bot.
   headless nella stessa stanza.
 - Sul sito: `bun run server:build`, poi copia `server-dist/mare.js` in `videogiochi/mare/primo-al-mare.js` e `dist/` in
   `videogiochi/public/primo-al-mare/` (servizio `mare` nel compose, nginx `/mare/`).
-- Classifica della serie (`primo-al-mare`): i litri che porti al mare, vince il più alto. `?cover` nasconde
+- Classifica della serie (`primo-al-mare`): i litri che porti al mare sull'isola del giorno, vince il più alto; in
+  più la classifica del giorno `primo-al-mare-AAAAMMGG`, quella mostrata a fine gara. `?cover` nasconde
   l'interfaccia per le foto.

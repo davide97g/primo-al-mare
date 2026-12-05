@@ -10,7 +10,7 @@ for (const map of maps) {
     const w = new World(map, seed);
     const tGen = performance.now() - t0;
     const r = new Race(w, "TU", seed);
-    r.autopilot = true;
+    r.autopilot = !process.env.IDLE; // IDLE=1: il giocatore non tocca niente
     const dt = 1 / 60;
     let stepMs = 0;
     let sum = 0;

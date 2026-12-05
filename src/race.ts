@@ -235,7 +235,8 @@ export class Race {
       const gm = Math.hypot(gx, gz);
       if (gm > 0.02) {
         const down = Math.atan2(-gz, -gx);
-        const pull = (!auto ? (Math.abs(s.steer) > 0.1 ? 0.45 : 1.1) : 0.8) * Math.min(gm, 1.2);
+        // chi gioca deve guidare: da fermo la corrente lo porta meno di un bot (prima andava quasi da solo)
+        const pull = (!auto ? (Math.abs(s.steer) > 0.1 ? 0.3 : 0.55) : 0.8) * Math.min(gm, 1.2);
         s.a = wrap(s.a + wrap(down - s.a) * pull * dt);
       }
       const turn = 2.5 - 0.22 * big;

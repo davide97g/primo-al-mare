@@ -19,6 +19,7 @@ const errs: string[] = [];
 const M = process.env.MAP ? `&map=${process.env.MAP}` : "";
 const scenes: Record<string, { q: string; wait?: number; w?: number; h?: number }> = {
   menu: { q: "?mute", wait: 1500 },
+  menuphone: { q: "?mute&touch", wait: 2500, w: 390, h: 844 },
   intro: { q: "?mute&intro", wait: 1800 },
   intronp: { q: "?mute&intro&nopost", wait: 1800 },
   intronb: { q: "?mute&intro&nobloom", wait: 1800 },

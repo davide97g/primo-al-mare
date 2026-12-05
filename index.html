@@ -93,7 +93,17 @@
       h1 em { font-style: normal; color: var(--sea); }
       .sub { margin: 0; font-size: clamp(14px, 2.6vmin, 19px); font-weight: 700; max-width: 560px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
       .sub b { color: var(--sun); }
-      #maps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; }
+      #maps { display: grid; gap: 10px; width: 100%; }
+      #maps .strip { display: grid; gap: 4px; min-width: 0; }
+      #maps .strip p { margin: 0; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.75; text-align: left; }
+      #maps .strip > div { display: grid; grid-auto-flow: column; grid-auto-columns: 104px; gap: 8px; overflow-x: auto; padding: 4px 2px 6px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+      #maps .strip .map { scroll-snap-align: start; padding: 5px 5px 7px; border-radius: 14px; gap: 4px; }
+      #maps .strip .map b { font-size: 11px; line-height: 1.15; min-height: 2.3em; }
+      .map.day { grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 14px; padding: 8px 14px 8px 8px; border-color: rgba(255, 210, 31, 0.55); background: linear-gradient(90deg, rgba(11, 29, 42, 0.8), rgba(60, 46, 6, 0.7)); }
+      .map.day > div { display: grid; gap: 3px; }
+      .map.day i { font-style: normal; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: var(--sun); }
+      .map.day b { font-size: 22px; }
+      .map.day small { font-size: 11px; font-weight: 700; color: var(--sea); }
       .map { border: 3px solid rgba(255, 255, 255, 0.25); border-radius: 18px; background: rgba(11, 29, 42, 0.65); color: #fff; padding: 8px 8px 10px; cursor: pointer; display: grid; gap: 6px; font: inherit; text-align: left; transition: border-color 0.15s, translate 0.15s; }
       .map:hover { translate: 0 -2px; }
       .map.sel { border-color: var(--sun); box-shadow: 0 0 0 3px rgba(255, 210, 31, 0.3); }
@@ -114,14 +124,15 @@
       #end .grid { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 22px; font-weight: 700; font-size: 13px; }
       #end .grid b { display: block; font-size: 22px; font-weight: 900; }
       .online-row { margin-top: -4px; }
-      @media (max-height: 820px) { .map canvas { aspect-ratio: 1.7; object-fit: cover; } #menu h1 { font-size: clamp(40px, 9vmin, 72px); } .card { gap: 12px; } }
+      @media (max-height: 820px) { .map.day canvas { aspect-ratio: 1.5; object-fit: cover; } #menu h1 { font-size: clamp(40px, 9vmin, 72px); } .card { gap: 12px; } }
       body.cover :is(#hud, #caption, #toasts, #labels, #pad, #feed, #warn, #count, .bar) { display: none !important; }
       .screen { place-items: safe center; }
       #menu:has(#lobby:not([hidden])) .how, #menu:has(#lobby:not([hidden])) .sub { display: none; }
       #menu:has(#lobby:not([hidden])) :is(.online-row, .map span) { display: none; }
       #menu:has(#lobby[data-pub="1"]:not([hidden])) :is(#maps, #reroll, #play) { display: none; }
       body:is([data-st="menu"], [data-st="end"], [data-st="watch"], [data-st="intro"]) #pad { visibility: hidden; }
-      #menu:has(#lobby:not([hidden])) .map canvas { aspect-ratio: 2; object-fit: cover; }
+      body:is([data-st="menu"], [data-st="end"]) { --pad-h: 0px; }
+      #menu:has(#lobby:not([hidden])) .map.day canvas { aspect-ratio: 2; object-fit: cover; }
       .btn.net { background: #22e6d2; box-shadow: 0 5px 0 #0f8f83; }
       .btn.net:active { box-shadow: 0 2px 0 #0f8f83; }
       #code { width: 92px; text-transform: uppercase; text-align: center; letter-spacing: 3px; }
@@ -187,14 +198,18 @@
       #feed div { animation: feedIn 0.35s cubic-bezier(0.2, 1.3, 0.4, 1); }
       @keyframes feedIn { from { opacity: 0; translate: -20px 0; } }
       #labels div { transition: opacity 0.2s; }
+      #labels div.arrow { position: absolute; translate: none; left: -18px; top: -14px; width: 36px; height: 28px; padding: 0; background: none; outline: 0; transition: none; animation: arrowPulse 0.7s ease-in-out infinite alternate; }
+      #labels div.arrow::before { content: ""; position: absolute; inset: 0; background: #ff3b4f; clip-path: polygon(0 18%, 58% 18%, 58% 0, 100% 50%, 58% 100%, 58% 82%, 0 82%); filter: drop-shadow(0 0 6px rgba(255, 40, 60, 0.9)); }
+      @keyframes arrowPulse { to { scale: 1.25; } }
       #labels div.human { outline: 2px solid var(--sea); font-size: 13px; }
       #labels div.human::before { content: "● "; color: var(--sea); }
       #warn { transition: box-shadow 0.4s; }
       @media (max-width: 600px) {
         #maps { gap: 7px; }
-        .map { padding: 5px 5px 7px; border-radius: 14px; }
-        .map span { display: none; }
-        .map b { font-size: 12px; }
+        .map.day { grid-template-columns: 84px minmax(0, 1fr); gap: 10px; }
+        .map.day b { font-size: 17px; }
+        .map.day span { display: none; }
+        #maps .strip > div { grid-auto-columns: 86px; }
         #end .grid { grid-template-columns: repeat(2, auto); }
         #feed div { font-size: 11px; }
         #feed div:nth-child(n + 4) { display: none; }

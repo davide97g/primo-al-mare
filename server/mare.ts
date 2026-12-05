@@ -5,6 +5,7 @@
 //   bun server/mare.ts   (PORT 8799; nginx /mare/ sul sito)
 import { Race, type Stream } from "../src/race";
 import { MAPS, World, type MapId } from "../src/world";
+import { daily } from "../src/daily";
 
 const PORT = Number(process.env.PORT || 8799);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -262,9 +263,11 @@ function onMessage(ws: WS, raw: string | Buffer) {
       if (p.room?.phase === "lobby") announce(p.room);
       return;
     case "quick": {
-      let r = [...rooms.values()].find((x) => x.pub && x.phase === "lobby" && x.players.length < MAX_HUMANS);
+      // la partita veloce si gioca sempre sull'isola del giorno (quella della classifica)
+      const d = daily();
+      let r = [...rooms.values()].find((x) => x.pub && x.phase === "lobby" && x.players.length < MAX_HUMANS && x.map === d.map && x.seed === d.seed);
       if (!r) {
-        r = makeRoom(true, mapIds[Math.floor(Math.random() * mapIds.length)], Math.floor(Math.random() * 9000) + 2) ?? undefined;
+        r = makeRoom(true, d.map, d.seed) ?? undefined;
         if (!r) return send(ws, { t: "err", msg: "Server pieno, riprova fra poco" });
       }
       return enter(p, r);

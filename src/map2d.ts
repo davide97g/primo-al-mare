@@ -1,6 +1,6 @@
 // Mappe 2D: rilievo dell'isola disegnato dalle altezze, i corsi di tutti i torrenti, minimappa e mappa grande.
 import { Race } from "./race";
-import { HALF, SIZE, World } from "./world";
+import { HALF, SIZE, World, look } from "./world";
 
 const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
 
@@ -9,7 +9,15 @@ export function relief(w: World, px: number) {
   cv.width = cv.height = px;
   const ctx = cv.getContext("2d")!;
   const img = ctx.createImageData(px, px);
-  const d = img.data;
+  img.data.set(reliefData(w, px));
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+// i pixel del rilievo (RGBA), senza DOM: li usa anche tools/thumbs.ts per le anteprime del menu
+export function reliefData(w: World, px: number) {
+  const d = new Uint8ClampedArray(px * px * 4);
+  const L = look(w.map);
   const lx = -0.6;
   const lz = -0.5;
   for (let j = 0; j < px; j++) {
@@ -39,9 +47,11 @@ export function relief(w: World, px: number) {
         else if (hn < 0.68) (r = 135), (g = 135), (b = 110);
         else if (hn < 0.8) (r = 150), (g = 142), (b = 132);
         else (r = 238), (g = 240), (b = 244);
-        r *= shade;
-        g *= shade;
-        b *= shade;
+        // i colori dell'isola (autunno, deserto, fiordi…)
+        const k = hn < 0.68 ? L.grass : L.rock;
+        r *= shade * k[0];
+        g *= shade * k[1];
+        b *= shade * k[2];
       }
       const o = (i + j * px) * 4;
       d[o] = r;
@@ -50,8 +60,7 @@ export function relief(w: World, px: number) {
       d[o + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  return cv;
+  return d;
 }
 
 export class Maps {

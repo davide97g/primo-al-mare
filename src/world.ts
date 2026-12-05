@@ -2,12 +2,60 @@
 // Logica pura, niente grafica: la usano il gioco e `bun run sim`.
 import { clamp, fbm, ridged, rng, simplex, smooth } from "./noise";
 
-export type MapId = "isola" | "catena" | "laghi";
-export const MAPS: { id: MapId; name: string; desc: string }[] = [
-  { id: "isola", name: "Isola dei Picchi", desc: "Un massiccio al centro, valli che scendono da tutte le parti." },
-  { id: "catena", name: "Catena del Drago", desc: "Una cresta lunga e due coste: scegli il versante giusto." },
-  { id: "laghi", name: "Altopiano dei Laghi", desc: "Un altopiano pieno di laghi da bere, poi giù dalle scogliere." },
+export type MapId = "isola" | "catena" | "laghi" | "vulcano" | "anello" | "canyon" | "terrazze" | "fiordi" | "gemelle" | "arcipelago";
+
+// Aspetto di un'isola: moltiplicatori di colore per erba e roccia, roccia rossa, quota della neve e della sabbia, alberi
+export type Look = { grass: [number, number, number]; rock: [number, number, number]; red: number; snow: number; sand: number; trees: number };
+const L0: Look = { grass: [1, 1, 1], rock: [1, 1, 1], red: 0, snow: 0, sand: 0, trees: 1 };
+
+export const MAPS: { id: MapId; name: string; desc: string; look: Look }[] = [
+  { id: "isola", name: "Isola dei Picchi", desc: "Un massiccio al centro, valli che scendono da tutte le parti.", look: L0 },
+  { id: "catena", name: "Catena del Drago", desc: "Una cresta lunga e due coste: scegli il versante giusto.", look: { ...L0, red: 1 } },
+  { id: "laghi", name: "Altopiano dei Laghi", desc: "Un altopiano pieno di laghi da bere, poi giù dalle scogliere.", look: L0 },
+  {
+    id: "vulcano",
+    name: "Il Vulcano",
+    desc: "Si parte dalla caldera: un solo cono, burroni dritti fino al mare.",
+    look: { grass: [0.82, 0.92, 0.7], rock: [0.55, 0.5, 0.5], red: 0.9, snow: 1, sand: -0.8, trees: 0.45 },
+  },
+  {
+    id: "anello",
+    name: "L'Anello",
+    desc: "Una conca chiusa da montagne e una sola breccia: tutti passano di lì.",
+    look: { grass: [1.05, 1.08, 0.95], rock: [1.02, 1, 0.95], red: 0, snow: 0.05, sand: 0, trees: 1.1 },
+  },
+  {
+    id: "canyon",
+    name: "Il Gran Canyon",
+    desc: "Un tavolato a picco sul mare, tagliato da gole profonde: scendi nella gola giusta.",
+    look: { grass: [1.25, 1.0, 0.62], rock: [1.12, 0.86, 0.7], red: 1.6, snow: 1, sand: 0.6, trees: 0.35 },
+  },
+  {
+    id: "terrazze",
+    name: "Le Terrazze",
+    desc: "Gradoni come risaie: piani lenti, salti veloci, pozze su ogni gradino.",
+    look: { grass: [0.92, 1.12, 0.82], rock: [0.95, 1, 0.92], red: 0, snow: 0.2, sand: 0, trees: 0.8 },
+  },
+  {
+    id: "fiordi",
+    name: "Terra dei Fiordi",
+    desc: "Il mare entra a fondo nella terra: il fiordo più vicino non è sempre il più corto.",
+    look: { grass: [0.78, 0.95, 0.95], rock: [0.88, 0.95, 1.08], red: 0, snow: -0.13, sand: -1, trees: 1.2 },
+  },
+  {
+    id: "gemelle",
+    name: "Le Due Sorelle",
+    desc: "Due vette in autunno e una sella in mezzo: la valle centrale è un'autostrada affollata.",
+    look: { grass: [1.3, 0.92, 0.6], rock: [1.05, 0.95, 0.88], red: 0.3, snow: 0.02, sand: 0, trees: 1 },
+  },
+  {
+    id: "arcipelago",
+    name: "L'Arcipelago",
+    desc: "Isole sparse nel mare turchese: ognuna ha la sua gara, la più grande la più lunga.",
+    look: { grass: [1.05, 1.15, 0.85], rock: [1.05, 1, 0.9], red: 0, snow: 0.3, sand: 1.4, trees: 0.9 },
+  },
 ];
+export const look = (id: MapId) => MAPS.find((m) => m.id === id)?.look ?? L0;
 
 export const SIZE = 2400;
 export const N = 449;
@@ -62,11 +110,46 @@ export class World {
     const sa = Math.sin(ang);
     // conche per i laghi
     const craters: { x: number; z: number; r: number; d: number }[] = [];
-    const nCr = this.map === "laghi" ? 60 : this.map === "isola" ? 26 : 28;
+    const CR: Record<MapId, [number, number, number]> = {
+      // quante conche, quanto lontano dal centro, quanto larghe
+      isola: [26, 0.75, 26],
+      catena: [28, 0.75, 26],
+      laghi: [60, 0.85, 34],
+      vulcano: [14, 0.75, 20],
+      anello: [34, 0.5, 26],
+      canyon: [5, 0.6, 16],
+      terrazze: [36, 0.75, 22],
+      fiordi: [30, 0.6, 24],
+      gemelle: [30, 0.75, 26],
+      arcipelago: [40, 0.9, 20],
+    };
+    const [nCr, crSpread, crSize] = CR[this.map];
     for (let k = 0; k < nCr; k++) {
       const a = r() * Math.PI * 2;
-      const rr = (0.12 + r() * 0.5) * HALF * (this.map === "laghi" ? 0.85 : 0.75);
-      craters.push({ x: Math.cos(a) * rr, z: Math.sin(a) * rr, r: 18 + r() * (this.map === "laghi" ? 34 : 26), d: 6 + r() * 9 });
+      const rr = (0.12 + r() * 0.5) * HALF * crSpread;
+      craters.push({ x: Math.cos(a) * rr, z: Math.sin(a) * rr, r: 18 + r() * crSize, d: 6 + r() * 9 });
+    }
+    // fiordi: direzioni e profondità; arcipelago: le isole
+    const fjords = Array.from({ length: 7 }, (_, k) => ({ a: ang + (k / 7) * Math.PI * 2 + (r() - 0.5) * 0.5, reach: 0.22 + r() * 0.25 }));
+    const isles: { x: number; z: number; r: number }[] = [];
+    for (let t = 0; t < 400 && isles.length < 6; t++) {
+      const rad = isles.length === 0 ? 0.56 : 0.16 + r() * 0.08;
+      const a = r() * Math.PI * 2;
+      const dd = isles.length === 0 ? r() * 0.08 : 0.62 + r() * 0.25;
+      const c = { x: Math.cos(a) * dd, z: Math.sin(a) * dd, r: rad };
+      if (Math.hypot(c.x, c.z) + rad * 0.8 > 0.95) continue;
+      if (isles.every((o) => Math.hypot(o.x - c.x, o.z - c.z) > (o.r + c.r) * 1.08)) isles.push(c);
+    }
+    const wrapA = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
+    if (this.map === "arcipelago") {
+      // le conche stanno sulle isole, non in mare
+      for (const c of craters) {
+        const is = isles[Math.floor(r() * isles.length)];
+        const a = r() * Math.PI * 2;
+        const rr = (0.15 + r() * 0.5) * is.r;
+        c.x = (is.x + Math.cos(a) * rr) * HALF;
+        c.z = (is.z + Math.sin(a) * rr) * HALF;
+      }
     }
     for (let gz = 0; gz < N; gz++) {
       for (let gx = 0; gx < N; gx++) {
@@ -90,18 +173,100 @@ export class World {
           core = smooth(0.95, 0.05, d);
         }
         d *= 1 + 0.08 * fbm(n3, u * 4, v * 4, 3);
-        const land = smooth(0.98, 0.55, d);
+        let land = smooth(0.98, 0.55, d);
         const mount = ridged(n1, u * 2.6 + 3.3, v * 2.6 - 1.7, 5);
         const hills = fbm(n2, u * 3.2, v * 3.2, 5) * 0.5 + 0.5;
         let h: number;
-        if (this.map === "laghi") {
-          const plateau = smooth(0.95, 0.72, d);
-          h = -30 + 44 * land + plateau * (46 + hills * 22) + core * mount * 60 * smooth(0.6, 0.1, d);
-        } else {
-          h = -30 + 42 * land + land * (Math.pow(core, 1.2) * mount * 150 + hills * 26 * (0.4 + core));
+        const th = Math.atan2(wz, wx);
+        switch (this.map) {
+          case "laghi": {
+            const plateau = smooth(0.95, 0.72, d);
+            h = -30 + 44 * land + plateau * (46 + hills * 22) + core * mount * 60 * smooth(0.6, 0.1, d);
+            break;
+          }
+          case "vulcano": {
+            // un cono solo, la caldera in cima, burroni radiali
+            const cone = smooth(0.92, 0.0, d);
+            h = -30 + 44 * land + land * (Math.pow(cone, 1.7) * 150 + cone * mount * 14 + hills * 14 * (1 - cone));
+            const gul = Math.abs(Math.sin(th * 7 + fbm(n3, u * 2, v * 2, 2) * 3));
+            h -= land * 17 * smooth(0.32, 0, gul) * smooth(0.14, 0.3, d) * smooth(0.95, 0.6, d);
+            h -= 62 * smooth(0.17, 0.05, d);
+            break;
+          }
+          case "anello": {
+            // montagne ad anello e una breccia verso il mare
+            const breach = Math.exp(-((wrapA(th - ang) / 0.21) ** 2));
+            const ring = Math.exp(-(((d - 0.56) / 0.15) ** 2)) * (1 - 0.93 * breach);
+            h = -30 + 42 * land + land * (smooth(0.78, 0.3, d) * (22 + hills * 7) + ring * (92 + mount * 55) + hills * 9);
+            break;
+          }
+          case "canyon": {
+            // tavolato a picco, gole che lo tagliano fino al mare
+            const cliff = smooth(0.8, 0.7, d);
+            const plateau = 78 - 52 * smooth(0.0, 0.8, d) + hills * 1.5 + mount * 10 * smooth(0.8, 0.2, d); // pende verso la costa
+            // gole radiali serpeggianti: il fondo scende sempre verso il mare, così l'acqua non resta intrappolata
+            const ang = Math.atan2(v, u) + fbm(n3, u * 1.6 + 5, v * 1.6 - 3, 3) * 1.1;
+            const c1 = Math.abs(Math.sin(ang * 4.5));
+            const c2 = Math.abs(Math.sin(ang * 11 + fbm(n1, u * 3 + 1, v * 3 + 7, 2) * 2));
+            const floor = 6 + 34 * smooth(0.85, 0.1, d);
+            const g = Math.max(smooth(0.16, 0.0, c1) * smooth(0.08, 0.3, d), 0.7 * smooth(0.1, 0.0, c2) * smooth(0.35, 0.6, d));
+            const carve = Math.max(0, (plateau - floor) * g);
+            h = -30 + 36 * cliff + cliff * (plateau - carve);
+            land = cliff;
+            break;
+          }
+          case "terrazze": {
+            // gradoni: piani lunghi e salti corti
+            const h0 = -30 + 42 * land + land * (Math.pow(core, 1.2) * mount * 120 + hills * 30 * (0.4 + core));
+            if (h0 > 3) {
+              const st = 10.5;
+              const k = Math.floor(h0 / st);
+              const f = h0 / st - k;
+              h = (k + smooth(0.68, 1.0, f)) * st;
+            } else h = h0;
+            break;
+          }
+          case "fiordi": {
+            h = -30 + 44 * land + land * (Math.pow(core, 1.2) * mount * 130 + hills * 30 * (0.5 + core));
+            let fj = 0;
+            for (const f of fjords) {
+              const wd = 0.02 + 0.05 * smooth(0.25, 1, d);
+              fj = Math.max(fj, smooth(wd, wd * 0.35, Math.abs(wrapA(th - f.a)) * d) * smooth(f.reach, f.reach + 0.18, d));
+            }
+            if (h > -18) h += (-18 - h) * fj; // solo dove c'è terra: in mare niente solchi
+            break;
+          }
+          case "gemelle": {
+            // due vette e una sella in mezzo
+            const along = wx * ca + wz * sa;
+            const across = -wx * sa + wz * ca;
+            const dd = Math.hypot(along / 1.05, across / 0.82);
+            const ld = smooth(0.98, 0.55, dd * (1 + 0.08 * fbm(n3, u * 4, v * 4, 3)));
+            const p1 = smooth(0.62, 0, Math.hypot(along - 0.42, across / 0.85));
+            const p2 = smooth(0.62, 0, Math.hypot(along + 0.42, across / 0.85));
+            const c = Math.max(p1, p2);
+            h = -30 + 42 * ld + ld * (Math.pow(c, 1.2) * mount * 160 + hills * 26 * (0.4 + c));
+            h -= ld * 22 * smooth(0.12, 0, Math.abs(along + 0.05 * Math.sin(across * 6)));
+            land = ld;
+            break;
+          }
+          case "arcipelago": {
+            let ld = 0;
+            let c = 0;
+            for (const is of isles) {
+              const di = Math.hypot(wx - is.x, wz - is.z) / is.r;
+              ld = Math.max(ld, smooth(1.12, 0.6, di));
+              c = Math.max(c, smooth(0.95, 0.05, di) * (is.r / 0.36));
+            }
+            h = -30 + 42 * ld + ld * (Math.pow(c, 1.1) * mount * 140 + hills * 26 * (0.4 + c));
+            land = ld;
+            break;
+          }
+          default:
+            h = -30 + 42 * land + land * (Math.pow(core, 1.2) * mount * 150 + hills * 26 * (0.4 + core));
         }
         // valli incise dalle creste: rende i percorsi leggibili
-        h -= land * 10 * smooth(0.35, 0.0, Math.abs(fbm(n3, u * 5 + 2, v * 5 - 2, 2)));
+        if (this.map !== "canyon") h -= land * 10 * smooth(0.35, 0.0, Math.abs(fbm(n3, u * 5 + 2, v * 5 - 2, 2)));
         for (const c of craters) {
           const q = Math.hypot(x - c.x, z - c.z) / c.r;
           if (q < 2.2) h += c.d * (0.35 * Math.exp(-((q - 1.15) ** 2) * 6) - Math.exp(-q * q * 1.6)) * land;

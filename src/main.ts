@@ -14,7 +14,8 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { MAPS, World, type MapId } from "./world";
 import { Net, type Go, type RoomView } from "./net";
-import { board as fetchBoard, player as vgPlayer, setNick, shownName, submit } from "./scores";
+import { GAME, board as fetchBoard, player as vgPlayer, setNick, shownName, submit } from "./scores";
+import { daily } from "./daily";
 
 const Q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -91,8 +92,12 @@ addEventListener("resize", resize);
 // ---------- stato ----------
 type St = "menu" | "intro" | "count" | "play" | "end" | "watch";
 let st: St = "menu";
-let mapId: MapId = (Q.get("map") as MapId) || (localStorage.getItem("pam-map") as MapId) || "isola";
-let seed = Number(Q.get("seed") ?? localStorage.getItem("pam-seed-" + mapId) ?? 1);
+// si parte dall'isola del giorno (l'unica che conta per la classifica); le altre sono allenamento
+let today = daily();
+let mapId: MapId = (Q.get("map") as MapId) || today.map;
+let seed = Number(Q.get("seed") ?? (Q.has("map") ? (localStorage.getItem("pam-seed-" + mapId) ?? 1) : today.seed));
+let dailyRun: string | null = null; // la gara in corso è sull'isola del giorno: chiave AAAAMMGG
+const isToday = (m: MapId, s: number) => m === today.map && s === today.seed;
 let world: World;
 let race: Race;
 let scenery: Scenery;
@@ -131,6 +136,8 @@ function build(go: Go | null = null) {
     for (const g of [scenery.group, view.group, veg.group, fx.group]) disposeGroup(g);
   }
   world = go ? new World(go.map, go.seed) : new World(mapId, seed);
+  today = daily();
+  dailyRun = isToday(world.map, world.seed) ? today.key : null;
   race = go ? new Race(world, go.names, go.raceSeed, go.you) : new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
   race.autopilot = Q.has("bot");
   scenery = buildScenery(world, race, { shadows: renderer.shadowMap.enabled, lite });
@@ -179,43 +186,84 @@ function setState(s: St) {
   if (s === "menu") race.autopilot = true; // gara dimostrativa sotto al menu
   music(s !== "menu");
   document.body.dataset.st = s;
+  resize(); // nel menu e nel finale la scena occupa anche lo spazio della barra dei comandi
 }
 
 // ---------- menu ----------
 function menu() {
+  today = daily();
   const box = $("maps");
   box.innerHTML = "";
+  const tm = MAPS.find((m) => m.id === today.map)!;
+  const day = document.createElement("button");
+  day.className = "map day";
+  day.dataset.key = "day";
+  day.innerHTML = `<canvas width="200" height="200"></canvas><div><i>Isola del giorno · ${today.label}</i><b>${tm.name}</b><span>${tm.desc}</span><small>L'unica che conta per la classifica</small></div>`;
+  box.appendChild(day);
+  const strip = document.createElement("div");
+  strip.className = "strip";
+  strip.innerHTML = `<p>Allenamento</p>`;
+  const row = document.createElement("div");
   for (const m of MAPS) {
     const b = document.createElement("button");
-    b.className = "map" + (m.id === mapId ? " sel" : "");
-    b.innerHTML = `<canvas width="160" height="160"></canvas><b>${m.name}</b><span>${m.desc}</span>`;
-    b.onclick = () => {
-      if (mapId === m.id) return;
-      mapId = m.id;
-      if (net.room && !net.room.pub && net.room.host === net.room.you) net.send({ t: "map", map: mapId, seed: Number(localStorage.getItem("pam-seed-" + mapId) ?? 1) });
-      seed = Number(localStorage.getItem("pam-seed-" + mapId) ?? 1);
-      localStorage.setItem("pam-map", mapId);
-      box.querySelectorAll(".map").forEach((x) => x.classList.toggle("sel", x === b));
-      sfx.ui();
-      loading(() => {
-        build();
-        race.autopilot = true;
-      });
-    };
-    b.onmouseenter = () => sfx.hover();
-    box.appendChild(b);
+    b.className = "map";
+    b.dataset.key = m.id;
+    b.title = m.desc;
+    b.innerHTML = `<canvas width="200" height="200"></canvas><b>${m.name}</b>`;
+    row.appendChild(b);
   }
+  strip.appendChild(row);
+  box.appendChild(strip);
+  for (const b of box.querySelectorAll<HTMLButtonElement>(".map")) {
+    b.onclick = () => pickMap(b.dataset.key!);
+    b.onmouseenter = () => sfx.hover();
+  }
+  markSel();
   thumbs();
 }
-function thumbs() {
-  const cvs = [...document.querySelectorAll<HTMLCanvasElement>("#maps canvas")];
-  MAPS.forEach((m, i) => {
-    setTimeout(() => {
-      const s = Number(localStorage.getItem("pam-seed-" + m.id) ?? 1);
-      const w = m.id === mapId && world?.seed === s ? world : new World(m.id, s);
-      cvs[i].getContext("2d")!.drawImage(relief(w, 160), 0, 0);
-    }, 60 + i * 30);
+const selKey = () => (isToday(mapId, seed) ? "day" : mapId);
+function markSel() {
+  const k = selKey();
+  document.querySelectorAll<HTMLElement>("#maps .map").forEach((x) => x.classList.toggle("sel", x.dataset.key === k));
+  $("reroll").hidden = k === "day";
+  document.querySelector<HTMLElement>("#maps .sel:not(.day)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function pickMap(key: string) {
+  if (key === selKey()) return;
+  if (key === "day") {
+    mapId = today.map;
+    seed = today.seed;
+  } else {
+    mapId = key as MapId;
+    seed = Number(localStorage.getItem("pam-seed-" + mapId) ?? 1);
+    if (isToday(mapId, seed)) seed++;
+  }
+  if (net.room && !net.room.pub && net.room.host === net.room.you) net.send({ t: "map", map: mapId, seed });
+  markSel();
+  sfx.ui();
+  loading(() => {
+    build();
+    race.autopilot = true;
   });
+}
+// miniature: quelle già pronte (public/maps, seme 1); le isole rimescolate e quella del giorno si disegnano qui
+function thumbs() {
+  const draw = (c: HTMLCanvasElement | null, m: MapId, s: number, delay: number) => {
+    if (!c) return;
+    const g = c.getContext("2d")!;
+    if (s === 1) {
+      const img = new Image();
+      img.onload = () => g.drawImage(img, 0, 0, c.width, c.height);
+      img.src = `maps/${m}.png`;
+      return;
+    }
+    setTimeout(() => {
+      const w = world && world.map === m && world.seed === s ? world : new World(m, s);
+      g.drawImage(relief(w, c.width), 0, 0);
+    }, delay);
+  };
+  draw(document.querySelector("#maps .day canvas"), today.map, today.seed, 40);
+  MAPS.forEach((m, i) => draw(document.querySelector(`#maps [data-key="${m.id}"] canvas`), m.id, Number(localStorage.getItem("pam-seed-" + m.id) ?? 1), 120 + i * 40));
 }
 // passaggio fra le schermate: un velo d'acqua scende, si ricostruisce sotto, poi si scopre
 function loading(fn: () => void) {
@@ -247,6 +295,7 @@ $("play").onclick = () => {
 $("reroll").onclick = () => {
   seed = Math.floor(Math.random() * 9000) + 2;
   localStorage.setItem("pam-seed-" + mapId, String(seed));
+  if (net.room && !net.room.pub && net.room.host === net.room.you) net.send({ t: "map", map: mapId, seed });
   sfx.ui();
   loading(() => {
     build();
@@ -347,7 +396,8 @@ net.onRoom = (r: RoomView) => {
   if (!r.pub && mapId !== r.map && r.host !== me) {
     // l'isola la sceglie l'host
     mapId = r.map;
-    document.querySelectorAll("#maps .map").forEach((x, i) => x.classList.toggle("sel", MAPS[i].id === mapId));
+    seed = r.seed;
+    markSel();
   }
   $("lobInfo").dataset.map = mapName;
 };
@@ -596,7 +646,10 @@ function events() {
         fx.ring(a.x, 0, a.z, 18, a.color, 2.2);
         fx.ring(a.x, 0, a.z, 10, 0xffffff, 1.8, 0.3);
         if (a.id === P.id && st !== "menu") {
-          if ((!race.autopilot && !Q.has("bot")) || Q.has("prova-classifica")) lastSubmit = submit(a.m * 1e6);
+          if (dailyRun && ((!race.autopilot && !Q.has("bot")) || Q.has("prova-classifica"))) {
+            const sc = a.m * 1e6;
+            lastSubmit = Promise.all([submit(sc), submit(sc, `${GAME}-${dailyRun}`)]).then((r) => r[1]);
+          }
           if (e.place === 1) {
             sfx.win();
             waterFireworks(a.x, a.z, [a.color, 0xffd21f, 0xffffff, 0xff5fa2, 0x7fe0ff], 16, 40);
@@ -679,11 +732,14 @@ async function showBoard(mine: number) {
   el.innerHTML = mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b>` : "";
   if (lastSubmit) await lastSubmit.catch(() => {});
   lastSubmit = null;
-  const b = await fetchBoard(5);
+  const practice = dailyRun ? "" : `<small>Allenamento: in classifica conta solo l'isola del giorno</small><br>`;
+  if (!dailyRun) el.innerHTML = (mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b><br>` : "") + practice;
+  const b = await fetchBoard(5, `${GAME}-${dailyRun ?? today.key}`);
   if (!b || !b.rows.length) return;
   el.innerHTML =
     (mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b><br>` : "") +
-    `<b>Classifica · litri al mare</b><br>` +
+    practice +
+    `<b>Classifica di oggi · ${today.label}</b><br>` +
     b.rows.map((r) => `<span class="${r.me ? "me" : ""}">${r.rank}. ${esc(shownName(r))} · ${r.score.toLocaleString("it-IT")} L</span>`).join("<br>") +
     (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${b.me.score.toLocaleString("it-IT")} L</span>` : "") +
     (vgPlayer().nick ? "" : `<br><small>Scrivi il tuo nome nel menu per comparire in classifica</small>`);
@@ -911,6 +967,15 @@ for (let i = 0; i < 26; i++) {
   $("labels").appendChild(d);
   labels.push(d);
 }
+// frecce ai bordi: chi può assorbirti e non si vede ancora
+const arrows: HTMLDivElement[] = [];
+for (let i = 0; i < 4; i++) {
+  const d = document.createElement("div");
+  d.className = "arrow";
+  d.hidden = true;
+  $("labels").appendChild(d);
+  arrows.push(d);
+}
 const pv = new THREE.Vector3();
 function updateLabels() {
   const F = race.streams[focus];
@@ -930,10 +995,33 @@ function updateLabels() {
     }
   }
   cand.sort((a, b) => a[1] - b[1]);
+  let na = 0;
   for (const [s] of cand) {
     if (n >= labels.length) break;
     pv.set(s.x, s.y + s.w + 2.5, s.z).project(camera);
-    if (pv.z > 1 || Math.abs(pv.x) > 1.05 || Math.abs(pv.y) > 1.05) continue;
+    if (pv.z > 1 || Math.abs(pv.x) > 1.05 || Math.abs(pv.y) > 1.05) {
+      // fuori dallo schermo: se è abbastanza grosso da assorbirti ed è vicino, una freccia rossa sul bordo
+      const dd = Math.hypot(s.x - F.x, s.z - F.z);
+      if (st === "play" && F.alive && na < arrows.length && F.m / s.m < EAT && dd < 75) {
+        let x = pv.x;
+        let y = pv.y;
+        if (pv.z > 1) {
+          x = -x;
+          y = -y;
+        }
+        const k = 1 / Math.max(Math.abs(x), Math.abs(y), 1e-3);
+        const mx = 1 - 34 / (W / 2);
+        const my = 1 - 34 / (H / 2);
+        const ax = Math.max(-mx, Math.min(mx, x * k));
+        const ay = Math.max(-my, Math.min(my, y * k));
+        const el = arrows[na++];
+        el.hidden = false;
+        el.style.transform = `translate(${((ax + 1) / 2) * W}px, ${((1 - ay) / 2) * H}px) rotate(${Math.atan2(-y, x)}rad)`;
+        el.style.opacity = String(Math.min(1, (75 - dd) / 25));
+        if (dd < 35) danger = true;
+      }
+      continue;
+    }
     const el = labels[n++];
     el.hidden = false;
     el.style.transform = `translate(${((pv.x + 1) / 2) * W}px, ${((1 - pv.y) / 2) * H}px)`;
@@ -960,6 +1048,7 @@ function updateLabels() {
     if (el.textContent !== txt) el.textContent = txt;
   }
   for (let i = n; i < labels.length; i++) labels[i].hidden = true;
+  for (let i = na; i < arrows.length; i++) arrows[i].hidden = true;
   $("warn").classList.toggle("on", danger && st === "play");
 }
 

@@ -68,9 +68,10 @@ export function setNick(nick: string) {
 export const GAME = "primo-al-mare";
 
 // Manda il punteggio; se la rete manca tiene il migliore in sospeso e riprova alla prossima.
-export async function submit(score: number): Promise<{ rank: number | null; record: boolean } | null> {
+// game: GAME (classifica di sempre) o la classifica del giorno (GAME-AAAAMMGG).
+export async function submit(score: number, game = GAME): Promise<{ rank: number | null; record: boolean } | null> {
   const p = player();
-  const key = `vg-pending-${GAME}`;
+  const key = `vg-pending-${game}`;
   let send = Math.round(score);
   try {
     const old = Number(localStorage.getItem(key) || 0);
@@ -82,7 +83,7 @@ export async function submit(score: number): Promise<{ rank: number | null; reco
     const r = await fetch(`${API}/scores`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ player: p.id, game: GAME, nick: p.nick, score: send }),
+      body: JSON.stringify({ player: p.id, game, nick: p.nick, score: send }),
     });
     if (!r.ok) throw new Error(String(r.status));
     try {
@@ -101,9 +102,9 @@ export async function submit(score: number): Promise<{ rank: number | null; reco
   }
 }
 
-export async function board(limit = 5): Promise<Board | null> {
+export async function board(limit = 5, game = GAME): Promise<Board | null> {
   try {
-    const r = await fetch(`${API}/leaderboard/${GAME}?limit=${limit}&player=${player().id}`);
+    const r = await fetch(`${API}/leaderboard/${game}?limit=${limit}&player=${player().id}`);
     if (!r.ok) return null;
     const b = (await r.json()) as Board;
     for (const row of b.rows) row.me = !!b.me && row.tag === b.me.tag;
