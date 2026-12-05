@@ -54,7 +54,7 @@ a.ws.close(); // A esce: il suo torrente passa a un bot
 await wait(1000);
 console.log("B riceve ancora:", b.snaps);
 b.ws.close();
-const h = await (await fetch(URL.replace("ws://", "http://").replace("/ws", "/health"))).json();
+const h = await (await fetch(URL.replace(/^ws/, "http").replace("/ws", "/health"))).json();
 await wait(300);
 console.log("health", JSON.stringify(h));
 process.exit(0);
