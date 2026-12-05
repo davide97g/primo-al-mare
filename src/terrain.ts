@@ -45,13 +45,16 @@ function heightTexture(w: World) {
 function lakeMaskTexture(w: World) {
   const data = new Uint8Array(N * N);
   for (let i = 0; i < N * N; i++) {
-    if (w.lakeOf[i] < 0) continue;
+    if (w.shore[i] < 0) continue;
     const gx = i % N;
     const gz = (i / N) | 0;
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const x = gx + dx;
       const z = gz + dz;
-      if (x >= 0 && z >= 0 && x < N && z < N) data[x + z * N] = 255;
+      if (x < 0 || z < 0 || x >= N || z >= N) continue;
+      const j = x + z * N;
+      // la riva (più alta del pelo) sì, il dirupo sotto il pelo no: lì l'acqua non c'è
+      if (w.shore[j] >= 0 || w.h[j] >= w.lakes[w.shore[i]].level - 0.3) data[j] = 255;
     }
   }
   const t = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
@@ -271,7 +274,7 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
       ${GLSL_NOISE}
       ${FOG_GLSL}
       void main(){
-        vec2 uv = (vW.xz + uHalf) / uSize;
+        vec2 uv = (vW.xz + uHalf) / uSize * ${((N - 1) / N).toFixed(6)} + ${(0.5 / N).toFixed(6)}; // centro dei texel = vertici della griglia
         float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
         float h = mix(-40.0, texture2D(uH, clamp(uv, 0.0, 1.0)).r, inside);
         float depth = -h;
@@ -314,24 +317,38 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
   const lid: number[] = [];
   const lidx: number[] = [];
   const mark = new Int16Array(N * N).fill(-1);
+  // prima le celle di ogni lago, poi un bordo di due celle attorno (mai sopra un altro lago)
+  const quad = (j: number, id: number) => {
+    const nx = j % N;
+    const nz = (j / N) | 0;
+    if (nx >= N - 1 || nz >= N - 1) return;
+    const base = lp.length / 3;
+    const x0 = -HALF + nx * CELL;
+    const z0 = -HALF + nz * CELL;
+    lp.push(x0, 0, z0, x0 + CELL, 0, z0, x0, 0, z0 + CELL, x0 + CELL, 0, z0 + CELL);
+    lid.push(id, id, id, id);
+    lidx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+  };
+  const own: number[][] = w.lakes.map(() => []);
+  for (let i = 0; i < N * N; i++) if (w.shore[i] >= 0) {
+    own[w.shore[i]].push(i);
+    mark[i] = w.shore[i];
+    quad(i, w.shore[i]);
+  }
   for (const lake of w.lakes) {
-    for (const ci of lake.cells) {
+    for (const ci of own[lake.id]) {
       const gx = ci % N;
       const gz = (ci / N) | 0;
       for (let dz = -2; dz <= 2; dz++) {
         for (let dx = -2; dx <= 2; dx++) {
           const nx = gx + dx;
           const nz = gz + dz;
-          if (nx < 0 || nz < 0 || nx >= N - 1 || nz >= N - 1) continue;
+          if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
           const j = nx + nz * N;
-          if (mark[j] >= 0) continue;
+          // la riva (sopra il pelo: lo shader taglia dove l'acqua tocca terra), mai il versante dove il lago tracima
+          if (mark[j] >= 0 || w.h[j] < lake.level - 0.3) continue;
           mark[j] = lake.id;
-          const base = lp.length / 3;
-          const x0 = -HALF + nx * CELL;
-          const z0 = -HALF + nz * CELL;
-          lp.push(x0, 0, z0, x0 + CELL, 0, z0, x0, 0, z0 + CELL, x0 + CELL, 0, z0 + CELL);
-          lid.push(lake.id, lake.id, lake.id, lake.id);
-          lidx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+          quad(j, lake.id);
         }
       }
     }
@@ -356,9 +373,10 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
       ${GLSL_NOISE}
       ${FOG_GLSL}
       void main(){
-        vec2 uv = (vW.xz + uHalf) / uSize;
+        vec2 uv = (vW.xz + uHalf) / uSize * ${((N - 1) / N).toFixed(6)} + ${(0.5 / N).toFixed(6)}; // centro dei texel = vertici della griglia
         float depth = vW.y - texture2D(uH, uv).r;
-        if (depth < 0.02 || texture2D(uLake, uv).r < 0.3) discard;
+        float msk = texture2D(uLake, uv).r;
+        if (depth < 0.02 || msk < 0.2) discard;
         vec3 col = mix(vec3(0.42, 0.85, 0.82), vec3(0.08, 0.44, 0.62), smoothstep(0.3, 7.0, depth));
         col = mix(col, vec3(0.04, 0.26, 0.42), smoothstep(7.0, 16.0, depth));
         float ca = abs(sin(fbm3(vW.xz * 0.22 + uTime * 0.18) * 12.0));
@@ -369,9 +387,9 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
         col = mix(col, vec3(0.78, 0.88, 0.96), pow(1.0 - max(dot(nrm, V), 0.0), 5.0) * 0.6);
         float sp = max(dot(reflect(-uSun, nrm), V), 0.0);
         col += vec3(1.0, 0.95, 0.82) * (pow(sp, 140.0) * 2.0 + pow(sp, 18.0) * 0.1);
-        float foam = (1.0 - smoothstep(0.05, 0.55, depth)) * (0.6 + 0.4 * sin(depth * 9.0 - uTime * 2.0));
+        float foam = (1.0 - smoothstep(0.1, 0.9, depth)) * (0.6 + 0.4 * sin(depth * 9.0 - uTime * 2.0));
         col = mix(col, vec3(0.96, 0.99, 1.0), foam * 0.75);
-        float a = smoothstep(0.02, 0.4, depth) * 0.93;
+        float a = smoothstep(0.02, 1.6, depth) * 0.93 * smoothstep(0.2, 0.8, msk); // riva sfumata: la griglia del terreno non si vede
         gl_FragColor = vec4(applyFog(lin(col), length(cameraPosition - vW)), a);
         ${OUT_GLSL}
       }`,
@@ -389,107 +407,12 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
   };
   syncLakes();
 
-  // ---------- boschi e massi ----------
   const r = rng(w.seed * 77 + 1);
-  const pine = mergeGeometries([
-    colorGeo(new THREE.CylinderGeometry(0.22, 0.34, 1.8, 6).translate(0, 0.9, 0), 0x5e4030),
-    colorGeo(jitter(new THREE.ConeGeometry(2.0, 2.8, 9, 2), 0.12, r).translate(0, 2.4, 0), 0x24572f),
-    colorGeo(jitter(new THREE.ConeGeometry(1.6, 2.5, 9, 2), 0.1, r).translate(0, 3.7, 0), 0x2b6535),
-    colorGeo(jitter(new THREE.ConeGeometry(1.15, 2.2, 8, 2), 0.08, r).translate(0, 4.9, 0), 0x347440),
-    colorGeo(new THREE.ConeGeometry(0.6, 1.6, 7).translate(0, 6.0, 0), 0x3d8048),
-  ])!;
-  const round = mergeGeometries([
-    colorGeo(new THREE.CylinderGeometry(0.25, 0.4, 2.4, 6).translate(0, 1.2, 0), 0x6a4a34),
-    colorGeo(jitter(new THREE.IcosahedronGeometry(1.9, 1), 0.25, r).translate(0, 3.4, 0), 0x4f8a33),
-    colorGeo(jitter(new THREE.IcosahedronGeometry(1.4, 1), 0.2, r).translate(0.9, 4.3, 0.4), 0x5e9a3a),
-    colorGeo(jitter(new THREE.IcosahedronGeometry(1.3, 1), 0.2, r).translate(-0.8, 4.0, -0.6), 0x467d2e),
-  ])!;
-  const bush = colorGeo(jitter(new THREE.IcosahedronGeometry(1.0, 1), 0.25, r).scale(1.3, 0.75, 1.3).translate(0, 0.45, 0), 0x4d8030);
-  const rock = jitter(new THREE.IcosahedronGeometry(1.6, 1), 0.35, r);
-  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, flatShading: true });
-  treeMat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = time;
-    sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform float uTime;")
-      .replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-        { vec3 ip = instanceMatrix[3].xyz; float sway = sin(uTime * 1.4 + ip.x * 0.13 + ip.z * 0.11) + 0.4 * sin(uTime * 3.1 + ip.x * 0.7);
-          float k = max(0.0, position.y - 1.2); transformed.x += sway * 0.045 * k; transformed.z += sway * 0.03 * k; }
-        #endif`,
-      );
-  };
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xa09488, roughness: 0.95, flatShading: true });
-  const maxP = opts.lite ? 5000 : 11000;
-  const maxR = opts.lite ? 2000 : 4500;
-  const maxB = opts.lite ? 1500 : 4000;
-  const maxS = opts.lite ? 900 : 2200;
-  const pines = new THREE.InstancedMesh(pine, treeMat, maxP);
-  const rounds = new THREE.InstancedMesh(round, treeMat, maxR);
-  const bushes = new THREE.InstancedMesh(bush, treeMat, maxB);
-  const rocks = new THREE.InstancedMesh(rock, rockMat, maxS);
-  let np = 0;
-  let nr = 0;
-  let nb = 0;
-  let ns = 0;
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
   const sc = new THREE.Vector3();
   const pv = new THREE.Vector3();
-  const tint = new THREE.Color();
-  for (let t = 0; t < 200000 && (np < maxP || nr < maxR || ns < maxS || nb < maxB); t++) {
-    const x = (r() * 2 - 1) * HALF * 0.92;
-    const z = (r() * 2 - 1) * HALF * 0.92;
-    const h = w.height(x, z);
-    if (h < 2.5) continue;
-    if (w.lakeOf[w.cellIndex(x, z)] >= 0) continue;
-    const [gx, gz] = w.gradient(x, z);
-    const slope = Math.hypot(gx, gz);
-    const hn = h / w.maxH;
-    const dens = fbm(nF, x / 140, z / 140, 3);
-    if ((slope > 0.5 || hn > 0.62) && ns < maxS && r() < 0.45) {
-      const s = 0.5 + Math.pow(r(), 2) * 2.6;
-      e.set(r() * 3, r() * 3, r() * 3);
-      m4.compose(pv.set(x, h + 0.1, z), q.setFromEuler(e), sc.set(s * (1 + r() * 0.8), s * (0.5 + r() * 0.4), s));
-      rocks.setMatrixAt(ns, m4);
-      rocks.setColorAt(ns++, tint.setHSL(0.07, 0.06 + r() * 0.06, 0.55 + r() * 0.25));
-      continue;
-    }
-    if (slope > 0.62 || hn > 0.66) continue;
-    if (dens < 0.05 - hn * 0.3 && r() > 0.1) {
-      if (nb < maxB && r() < 0.12 && h > 4) {
-        const s = 0.6 + r() * 0.9;
-        e.set(0, r() * 6.28, 0);
-        m4.compose(pv.set(x, h - 0.1, z), q.setFromEuler(e), sc.set(s, s, s));
-        bushes.setMatrixAt(nb, m4);
-        bushes.setColorAt(nb++, tint.setHSL(0.22 + r() * 0.1, 0.45, 0.55 + r() * 0.25));
-      }
-      continue;
-    }
-    const s = 0.65 + r() * 0.8;
-    e.set((r() - 0.5) * 0.12, r() * 6.28, (r() - 0.5) * 0.12);
-    m4.compose(pv.set(x, h - 0.2, z), q.setFromEuler(e), sc.set(s, s * (0.85 + r() * 0.45), s));
-    if (hn > 0.18 || r() < 0.35) {
-      if (np >= maxP) continue;
-      pines.setMatrixAt(np, m4);
-      pines.setColorAt(np++, tint.setHSL(0.28 + r() * 0.08, 0.35 + r() * 0.2, 0.62 + r() * 0.3));
-    } else {
-      if (nr >= maxR) continue;
-      rounds.setMatrixAt(nr, m4);
-      rounds.setColorAt(nr++, tint.setHSL(0.17 + r() * 0.14, 0.5, 0.6 + r() * 0.3));
-    }
-  }
-  for (const [im, n] of [[pines, np], [rounds, nr], [bushes, nb], [rocks, ns]] as const) {
-    im.count = n;
-    im.castShadow = opts.shadows;
-    im.receiveShadow = opts.shadows;
-    im.instanceMatrix.needsUpdate = true;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    im.computeBoundingSphere();
-    group.add(im);
-  }
 
   // ---------- erba (sul GPU, intorno alla telecamera) ----------
   const grass = buildGrass(hTex, lakeMask, wet.tex, w, time, opts.lite);
@@ -662,7 +585,7 @@ function buildGrass(hTex: THREE.Texture, lakeMask: THREE.Texture, wetTex: THREE.
       attribute vec2 aOff; attribute vec3 aRnd;
       varying float vY; varying vec3 vW; varying vec3 vTint;
       ${GLSL_NOISE}
-      float H(vec2 p){ return texture2D(uH, (p + uHalf) / uSize).r; }
+      float H(vec2 p){ return texture2D(uH, (p + uHalf) / uSize * ${((N - 1) / N).toFixed(6)} + ${(0.5 / N).toFixed(6)}).r; }
       void main(){
         vec2 wxz = aOff + 2.0 * uR * floor((uCam - aOff) / (2.0 * uR) + 0.5);
         vec2 tuv = (wxz + uHalf) / uSize;

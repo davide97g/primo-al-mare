@@ -83,7 +83,7 @@
       #big p { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; text-align: center; font-weight: 700; font-size: 13px; text-shadow: 0 1px 2px #000; }
 
       /* menu */
-      .screen { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; padding: var(--sy) var(--sx); overflow: auto; background: linear-gradient(180deg, rgba(11, 29, 42, 0.15), rgba(11, 29, 42, 0.75)); }
+      .screen { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; padding: var(--sy) var(--sx); overflow: auto; background: linear-gradient(180deg, rgba(11, 29, 42, 0.05), rgba(11, 29, 42, 0.62)); }
       .card { width: min(760px, 100%); display: grid; gap: 16px; justify-items: center; text-align: center; }
       h1 { margin: 0; font-size: clamp(46px, 11vmin, 104px); line-height: 0.9; font-weight: 900; text-transform: uppercase; letter-spacing: -0.01em; text-shadow: 0 5px 0 var(--ink), 0 0 40px rgba(34, 230, 210, 0.5); }
       h1 em { font-style: normal; color: var(--sea); }
@@ -110,7 +110,54 @@
       #end .grid { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 22px; font-weight: 700; font-size: 13px; }
       #end .grid b { display: block; font-size: 22px; font-weight: 900; }
       #podium { font-size: 14px; font-weight: 700; line-height: 1.6; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-      #loading { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: #0b1d2a; font-weight: 900; font-size: 22px; letter-spacing: 0.05em; }
+      /* passaggio: un velo d'acqua che scende e poi si ritira */
+      #loading { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; font-weight: 900; font-size: 22px; letter-spacing: 0.08em; color: #fff;
+        background: radial-gradient(120% 80% at 50% 100%, #22e6d2 0%, #128fa8 45%, #0b3550 100%); clip-path: inset(0 0 0 0); }
+      #loading::after { content: ""; position: absolute; left: -10%; right: -10%; bottom: -40px; height: 80px; background: radial-gradient(40px 26px at 50% 0, transparent 98%, #0b3550 100%) 0 0 / 80px 80px; opacity: 0.0; }
+      #loading.in { animation: veilIn 0.42s cubic-bezier(0.7, 0, 0.3, 1) both; }
+      #loading.out { animation: veilOut 0.65s cubic-bezier(0.7, 0, 0.3, 1) both; }
+      @keyframes veilIn { from { clip-path: inset(0 0 100% 0 round 0 0 50% 50%); } to { clip-path: inset(0 0 0 0 round 0); } }
+      @keyframes veilOut { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(100% 0 0 0 round 50% 50% 0 0); } }
+      #loading span { animation: bob 1.2s ease-in-out infinite; }
+      @keyframes bob { 50% { translate: 0 -6px; } }
+      #flash { position: fixed; inset: 0; pointer-events: none; z-index: 5; opacity: 0; }
+      #flash.hurt { background: radial-gradient(transparent 40%, rgba(255, 50, 70, 0.6)); animation: fl 0.6s ease-out; }
+      #flash.good { background: radial-gradient(transparent 45%, rgba(34, 230, 210, 0.55)); animation: fl 0.6s ease-out; }
+      #flash.win { background: radial-gradient(rgba(255, 255, 255, 0.9), rgba(255, 210, 31, 0.5)); animation: fl 1.1s ease-out; }
+      @keyframes fl { 0% { opacity: 1; } 100% { opacity: 0; } }
+      /* strisce da cinema durante il rallentatore */
+      .bar { position: fixed; left: 0; right: 0; height: 0; background: #000; z-index: 4; transition: height 0.35s cubic-bezier(0.3, 0, 0.2, 1); pointer-events: none; }
+      #barT { top: 0; } #barB { bottom: var(--pad-h); }
+      body.slow .bar { height: 7vh; }
+      #rank { display: inline-block; transform-origin: 100% 60%; }
+      #rank.up { animation: rankUp 0.5s cubic-bezier(0.2, 1.8, 0.4, 1); }
+      #rank.down { animation: rankDown 0.45s ease-out; }
+      @keyframes rankUp { 0% { scale: 1.45; color: #7dffb0; } 100% { scale: 1; } }
+      @keyframes rankDown { 0% { translate: 0 -4px; color: #ff6b7a; } 40% { translate: 0 3px; } 100% { translate: 0 0; } }
+      #caption:not(.off) { animation: capIn 0.5s cubic-bezier(0.2, 1.4, 0.4, 1); }
+      @keyframes capIn { from { opacity: 0; translate: -50% 18px; scale: 0.9; filter: blur(6px); } to { opacity: 1; translate: -50% 0; scale: 1; filter: blur(0); } }
+      #end:not([hidden]) .card > * { animation: up 0.55s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+      #end .card > :nth-child(2) { animation-delay: 0.08s !important; }
+      #end .card > :nth-child(3) { animation-delay: 0.16s !important; }
+      #end .card > :nth-child(4) { animation-delay: 0.24s !important; }
+      #end .card > :nth-child(5) { animation-delay: 0.32s !important; }
+      #end:not([hidden]) { animation: fadeBg 0.6s ease-out both; }
+      #menu:not([hidden]) .card > * { animation: up 0.6s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+      #menu .card > :nth-child(2) { animation-delay: 0.07s !important; }
+      #menu .card > :nth-child(3) { animation-delay: 0.14s !important; }
+      #menu .card > :nth-child(4) { animation-delay: 0.21s !important; }
+      #menu .card > :nth-child(5) { animation-delay: 0.28s !important; }
+      @keyframes up { from { opacity: 0; translate: 0 26px; } to { opacity: 1; translate: 0 0; } }
+      @keyframes fadeBg { from { background-color: transparent; opacity: 0; } to { opacity: 1; } }
+      h1 em { display: inline-block; animation: wave 3.2s ease-in-out infinite; }
+      @keyframes wave { 50% { translate: 0 -5px; text-shadow: 0 9px 0 var(--ink), 0 0 50px rgba(34, 230, 210, 0.8); } }
+      .btn, .map { transition: translate 0.15s, scale 0.15s, box-shadow 0.15s, border-color 0.15s; }
+      .btn:hover { scale: 1.05; }
+      #hud:not([hidden]) #stats, #hud:not([hidden]) #mini { animation: up 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+      #feed div { animation: feedIn 0.35s cubic-bezier(0.2, 1.3, 0.4, 1); }
+      @keyframes feedIn { from { opacity: 0; translate: -20px 0; } }
+      #labels div { transition: opacity 0.2s; }
+      #warn { transition: box-shadow 0.4s; }
       @media (max-width: 600px) {
         #maps { gap: 7px; }
         .map { padding: 5px 5px 7px; border-radius: 14px; }
@@ -177,7 +224,10 @@
         </div>
       </div>
     </div>
-    <div id="loading">GENERO L'ISOLA…</div>
+    <div id="flash"></div>
+    <div class="bar" id="barT"></div>
+    <div class="bar" id="barB"></div>
+    <div id="loading"><span>~ ~ ~</span></div>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

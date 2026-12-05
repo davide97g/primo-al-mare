@@ -1,6 +1,8 @@
 // Primo al Mare: battle royale di torrenti. Menu, intro dall'alto, gara, telecamera, HUD, comandi.
 import * as THREE from "three";
-import { isMuted, music, sfx, toggleMute, unlock, water } from "./audio";
+import { ambience, isMuted, music, setIntensity, sfx, toggleMute, unlock } from "./audio";
+import { Fx } from "./fx";
+import { Vegetation } from "./vegetation";
 import { Maps, relief } from "./map2d";
 import { EAT, RATIO, Race, Stream } from "./race";
 import { StreamView } from "./streams";
@@ -93,6 +95,14 @@ let race: Race;
 let scenery: Scenery;
 let view: StreamView;
 let maps: Maps;
+let veg: Vegetation;
+let fx: Fx;
+let timeScale = 1;
+let slowT = 0;
+let slowTo = 1;
+let lastRank = 0;
+let wasBoost = false;
+let lakeRingT = 0;
 let fresh = false; // la gara costruita non è ancora partita
 let stT = 0; // tempo nello stato
 let clock = 0;
@@ -111,10 +121,8 @@ const name = () => (($<HTMLInputElement>("name").value || "TU").trim().slice(0, 
 
 function build() {
   if (scenery) {
-    scene.remove(scenery.group, view.group);
-    scene.traverse(() => {});
-    disposeGroup(scenery.group);
-    disposeGroup(view.group);
+    scene.remove(scenery.group, view.group, veg.group, fx.group);
+    for (const g of [scenery.group, view.group, veg.group, fx.group]) disposeGroup(g);
   }
   world = new World(mapId, seed);
   race = new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
@@ -122,8 +130,21 @@ function build() {
   scenery = buildScenery(world, race, { shadows: renderer.shadowMap.enabled, lite });
   view = new StreamView(race, world, scenery.fogMats);
   maps = new Maps(race, world);
-  scene.add(scenery.group, view.group);
+  veg = new Vegetation(world, { lite, shadows: renderer.shadowMap.enabled });
+  fx = new Fx(world);
+  if (Q.has("debug")) Object.assign(window, { pam: { world, race, camera, scene, scenery, view, fx, veg } });
+  scenery.fogMats.push(...fx.fogMats);
+  fx.onFish = (x, z, big) => {
+    const [pan, vol] = where(x, z);
+    if (vol > 0.05) sfx.fish(pan, vol * (big ? 0.45 : 0.3));
+  };
+  scene.add(scenery.group, view.group, veg.group, fx.group);
+  veg.update(0, camera.position, true);
+  timeScale = 1;
+  slowT = 0;
+  lastRank = 0;
   focus = race.player.id;
+  camInit = false;
   fresh = true;
   endShown = false;
   resize();
@@ -149,7 +170,9 @@ function setState(s: St) {
   $("count").hidden = s !== "count";
   if (s !== "intro") caption("");
   if (s === "count") fresh = false;
+  if (s === "menu") race.autopilot = true; // gara dimostrativa sotto al menu
   music(s !== "menu");
+  document.body.dataset.st = s;
 }
 
 // ---------- menu ----------
@@ -166,8 +189,13 @@ function menu() {
       seed = Number(localStorage.getItem("pam-seed-" + mapId) ?? 1);
       localStorage.setItem("pam-map", mapId);
       box.querySelectorAll(".map").forEach((x) => x.classList.toggle("sel", x === b));
-      loading(() => build());
+      sfx.ui();
+      loading(() => {
+        build();
+        race.autopilot = true;
+      });
     };
+    b.onmouseenter = () => sfx.hover();
     box.appendChild(b);
   }
   thumbs();
@@ -182,24 +210,39 @@ function thumbs() {
     }, 60 + i * 30);
   });
 }
+// passaggio fra le schermate: un velo d'acqua scende, si ricostruisce sotto, poi si scopre
 function loading(fn: () => void) {
-  $("loading").hidden = false;
+  const L = $("loading");
+  L.hidden = false;
+  L.classList.remove("out");
+  void L.offsetWidth;
+  L.classList.add("in");
+  sfx.whooshIntro();
   setTimeout(() => {
     fn();
-    $("loading").hidden = true;
-  }, 30);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      L.classList.remove("in");
+      L.classList.add("out");
+      setTimeout(() => (L.hidden = true), 700);
+    }));
+  }, 420);
 }
 $("play").onclick = () => {
   unlock();
   localStorage.setItem("pam-name", name());
-  if (!fresh || race.player.name !== name()) loading(() => { build(); startIntro(); });
-  else startIntro();
+  sfx.ui();
+  loading(() => {
+    build();
+    startIntro();
+  });
 };
 $("reroll").onclick = () => {
   seed = Math.floor(Math.random() * 9000) + 2;
   localStorage.setItem("pam-seed-" + mapId, String(seed));
+  sfx.ui();
   loading(() => {
     build();
+    race.autopilot = true;
     thumbs();
   });
 };
@@ -218,7 +261,11 @@ $("toMenu").onclick = () => {
     menu();
   });
 };
-$("watch").onclick = () => setState("watch");
+$("watch").onclick = () => {
+  sfx.ui();
+  setState("watch");
+};
+document.querySelectorAll<HTMLElement>(".btn").forEach((b) => b.addEventListener("mouseenter", () => sfx.hover()));
 $("mute").onclick = () => {
   unlock();
   $("mute").textContent = toggleMute() ? "♪ OFF" : "♪ ON";
@@ -233,6 +280,7 @@ function startIntro() {
   introIds = race.streams.map((s) => s.id).sort(() => Math.random() - 0.5).slice(0, 26);
   if (!introIds.includes(focus)) introIds.push(focus);
   caption("Ogni torrente<br><em>è un giocatore</em>");
+  sfx.whooshIntro();
 }
 function skipIntro() {
   if (st === "intro") startCount();
@@ -288,75 +336,150 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 // ---------- eventi della gara ----------
 let drinkAcc = 0;
 let drinkT = 0;
+// panorama stereo e volume di un punto, rispetto alla telecamera
+const wv = new THREE.Vector3();
+function where(x: number, z: number): [number, number] {
+  wv.set(x, world.surface(x, z), z).project(camera);
+  const d = camera.position.distanceTo(wv.set(x, world.surface(x, z), z));
+  return [Math.max(-1, Math.min(1, wv.x)), Math.max(0, 1 - d / 260)];
+}
+function slowmo(to: number, dur: number) {
+  slowTo = to;
+  slowT = dur;
+}
+function waterFireworks(x: number, z: number, colors: number[], n: number, spread = 30) {
+  for (let i = 0; i < n; i++) {
+    const d = i * 0.28 + Math.random() * 0.15;
+    setTimeout(() => {
+      if (!world) return;
+      const px = x + (Math.random() - 0.5) * spread;
+      const pz = z + (Math.random() - 0.5) * spread;
+      const c = colors[i % colors.length];
+      view.burst(px, 0.5, pz, c, 70, 18);
+      fx.ring(px, 0, pz, 6 + Math.random() * 6, c, 1.6);
+      const [pan, vol] = where(px, pz);
+      sfx.far(pan, 0.15 + vol * 0.4);
+    }, d * 1000);
+  }
+}
 function events() {
   const P = race.player;
+  const F = race.streams[focus];
   for (const e of race.events) {
     switch (e.t) {
-      case "puddle":
+      case "puddle": {
         scenery.hidePuddle(e.k);
-        if (e.a === P.id) {
-          toast(`+${fmtL(e.v)} L`);
-          sfx.splash(0.6);
-        }
-        break;
-      case "lake":
-        if (e.a === P.id) {
-          drinkAcc += e.v;
-          drinkT = 0.45;
-          sfx.gulp();
-        }
-        break;
-      case "cut": {
         const a = race.streams[e.a];
-        const b = race.streams[e.b];
-        if (a.id === P.id) {
-          toast(`Tagliato fuori ${esc(b.name)}! <em>+${fmtL(e.v * 0.75)} L</em>`);
-          sfx.cut();
-          view.burst(b.x, b.y, b.z, b.color, 30, 9);
-        } else if (b.id === P.id) {
-          toast(`${esc(a.name)} ti ha tagliato! −${fmtL(e.v)} L`, true);
-          sfx.hurt();
-          shake = 0.6;
+        const pd = world.puddles[e.k];
+        if (Math.hypot(pd.x - camera.position.x, pd.z - camera.position.z) < 200) fx.ring(pd.x, world.height(pd.x, pd.z), pd.z, 3 + a.w, 0xbff6ff, 0.9);
+        if (e.a === F.id && st !== "menu") {
+          toast(`+${fmtL(e.v)} L`);
+          sfx.puddle();
+          view.burst(a.x, a.y, a.z, 0xbff6ff, 12, 6);
         }
         break;
       }
-      case "bump":
-        sfx.bump();
-        shake = Math.max(shake, 0.25);
+      case "lake": {
+        const a = race.streams[e.a];
+        if (e.a === F.id) {
+          if (drinkT <= 0 && st !== "menu") {
+            sfx.lakeIn();
+            fx.ring(a.x, a.y, a.z, 10 + a.w * 2, 0xffffff, 1.6);
+            view.burst(a.x, a.y, a.z, 0xffffff, 40, 11);
+            shake = Math.max(shake, 0.3);
+          }
+          drinkAcc += e.v;
+          drinkT = 0.45;
+          if (st !== "menu") sfx.gulp();
+        }
         break;
+      }
+      case "cut": {
+        const a = race.streams[e.a];
+        const b = race.streams[e.b];
+        const [pan, vol] = where(b.x, b.z);
+        if (vol > 0.02) {
+          fx.ring(b.x, b.y, b.z, 6 + a.w, a.color, 1.1);
+          view.burst(b.x, b.y, b.z, a.color, 18 + Math.round(vol * 20), 9);
+        }
+        if (a.id === F.id && st !== "menu") {
+          toast(`Tagliato fuori ${esc(b.name)}! <em>+${fmtL(e.v * 0.75)} L</em>`);
+          sfx.cut(pan);
+          slowmo(0.45, 0.25);
+          zoomKick = 1;
+        } else if (b.id === F.id && st !== "menu") {
+          toast(`${esc(a.name)} ti ha tagliato! −${fmtL(e.v)} L`, true);
+          sfx.hurt(pan);
+          shake = 0.7;
+          flash("hurt");
+        } else if (vol > 0.2 && st !== "menu") sfx.far(pan, vol * 0.3);
+        break;
+      }
+      case "bump": {
+        const a = race.streams[e.a];
+        sfx.bump();
+        shake = Math.max(shake, 0.3);
+        fx.ring(a.x, a.y, a.z, 4 + a.w, 0xffffff, 0.7);
+        break;
+      }
       case "absorb": {
         const a = race.streams[e.a];
         const b = race.streams[e.b];
-        feed(`${tag(a)} ha assorbito ${tag(b)}`);
-        view.burst(b.x, b.y, b.z, b.color, 50, 12);
-        if (a.id === P.id) {
-          toast(`Hai assorbito ${esc(b.name)}! <em>+${fmtL(b.m * 0.6 + 0.02)} L</em>`);
-          sfx.cut();
+        if (st !== "menu") feed(`${tag(a)} ha assorbito ${tag(b)}`);
+        const [pan, vol] = where(b.x, b.z);
+        if (vol > 0.02) {
+          view.burst(b.x, b.y, b.z, b.color, 60, 14);
+          fx.ring(b.x, b.y, b.z, 12 + b.w * 2, b.color, 1.8);
+          fx.ring(b.x, b.y, b.z, 7, 0xffffff, 1.2, 0.15);
         }
+        if (st === "menu") break;
+        if (a.id === F.id) {
+          toast(`Hai assorbito ${esc(b.name)}! <em>+${fmtL(b.m * 0.6 + 0.02)} L</em>`);
+          sfx.absorbOther(pan);
+          slowmo(0.3, 0.45);
+          zoomKick = 1.5;
+          flash("good");
+        } else if (vol > 0.15) sfx.far(pan, vol * 0.5);
         if (b.id === P.id) {
           sfx.dead();
-          shake = 1;
+          shake = 1.2;
+          slowmo(0.2, 1.4);
+          flash("hurt");
           playerOut();
         }
         break;
       }
       case "dry": {
         const a = race.streams[e.a];
-        feed(`${tag(a)} è rimasto a secco`);
-        if (a.id === P.id) {
+        if (st !== "menu") feed(`${tag(a)} è rimasto a secco`);
+        if (a.id === P.id && st !== "menu") {
           sfx.dead();
+          slowmo(0.3, 1.2);
           playerOut();
         }
         break;
       }
       case "arrive": {
         const a = race.streams[e.a];
-        feed(`${tag(a)} è arrivato al mare <em>#${e.place}</em>`);
-        view.burst(a.x, 1, a.z, a.color, 80, 16);
-        if (a.id === P.id) {
-          if (e.place === 1) sfx.win();
-          else sfx.arrive();
+        if (st !== "menu") feed(`${tag(a)} è arrivato al mare <em>#${e.place}</em>`);
+        const [pan, vol] = where(a.x, a.z);
+        view.burst(a.x, 1, a.z, a.color, 90, 18);
+        fx.ring(a.x, 0, a.z, 18, a.color, 2.2);
+        fx.ring(a.x, 0, a.z, 10, 0xffffff, 1.8, 0.3);
+        if (a.id === P.id && st !== "menu") {
+          if (e.place === 1) {
+            sfx.win();
+            waterFireworks(a.x, a.z, [a.color, 0xffd21f, 0xffffff, 0xff5fa2, 0x7fe0ff], 16, 40);
+            flash("win");
+          } else {
+            sfx.arrive();
+            waterFireworks(a.x, a.z, [a.color, 0xffffff], e.place <= 3 ? 8 : 4, 25);
+          }
+          slowmo(0.25, 1.6);
           playerOut();
+        } else if (st !== "menu") {
+          if (vol > 0.05) sfx.otherArrive(pan);
+          if (e.place === 1) toast(`${esc(a.name)} è primo al mare!`, true);
         }
         break;
       }
@@ -365,16 +488,28 @@ function events() {
   race.events.length = 0;
   if (drinkT > 0) {
     drinkT -= 1 / 60;
-    if (drinkT <= 0 && drinkAcc > 0.005) {
+    lakeRingT -= 1 / 60;
+    if (lakeRingT <= 0) {
+      lakeRingT = 0.35;
+      fx.ring(F.x, F.y, F.z, 5 + F.w * 1.5, 0xffffff, 1.3);
+    }
+    if (drinkT <= 0 && drinkAcc > 0.005 && st !== "menu") {
       toast(`Lago! <em>+${fmtL(drinkAcc)} L</em>`);
       drinkAcc = 0;
     }
   }
 }
+let zoomKick = 0;
+function flash(kind: "hurt" | "good" | "win") {
+  const f = $("flash");
+  f.className = "";
+  void f.offsetWidth;
+  f.className = kind;
+}
 
 let outT = -1;
 function playerOut() {
-  outT = 1.8;
+  outT = 2.2;
 }
 
 function showEnd() {
@@ -538,11 +673,8 @@ function updateCamera(dt: number) {
     return;
   }
   const s = race.streams[focus];
-  if (st === "menu") {
-    orbitA += dt * 0.05;
-    camera.position.set(Math.cos(orbitA) * 1250, 620, Math.sin(orbitA) * 1250);
-    camera.lookAt(0, 0, 0);
-    camInit = false;
+  if (st === "menu" || st === "end" || (st !== "intro" && st !== "count" && !s.alive && s.state !== "sea")) {
+    cine(s, dt);
     return;
   }
   if (st === "intro") {
@@ -566,12 +698,13 @@ function updateCamera(dt: number) {
     return;
   }
   if (s.state === "sea") {
-    // giro lento sopra il punto d'arrivo
+    // giro lento sopra il punto d'arrivo, mentre si alza
     orbitA += dt * 0.25;
-    const r = 60;
-    tmpA.set(s.x + Math.cos(orbitA) * r, 38, s.z + Math.sin(orbitA) * r);
-    camera.position.lerp(tmpA, Math.min(1, dt * 1.5));
-    camera.lookAt(s.x, 0, s.z);
+    const r = 60 + Math.min(40, stT * 4);
+    tmpA.set(s.x + Math.cos(orbitA) * r, 30 + Math.min(40, stT * 3), s.z + Math.sin(orbitA) * r);
+    camera.position.lerp(tmpA, Math.min(1, dt * 1.2));
+    lookS.lerp(tmpB.set(s.x, 0, s.z), Math.min(1, dt * 2));
+    camera.lookAt(lookS);
     return;
   }
   chaseTarget(s, camPos, camLook, dt);
@@ -587,12 +720,37 @@ function updateCamera(dt: number) {
     camera.position.x += (Math.random() - 0.5) * shake;
     camera.position.y += (Math.random() - 0.5) * shake;
   }
+  lookS.copy(camLook);
   camera.lookAt(camLook);
   // leggero rollio in curva
   roll += (-s.steer * 0.05 * Math.min(1, s.v / 12) - roll) * Math.min(1, dt * 3);
   camera.rotateZ(roll);
-  const fov = 60 + Math.min(14, s.v * 0.35) + (s.boost ? 6 : 0);
+  zoomKick = Math.max(0, zoomKick - dt * 2.5);
+  const fov = 60 + Math.min(14, s.v * 0.35) + (s.boost ? 6 : 0) - zoomKick * 5;
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 3);
+  camera.updateProjectionMatrix();
+}
+
+// regia da drone: gira attorno al torrente seguito, dolce
+const lookS = new THREE.Vector3();
+function cine(s: Stream, dt: number) {
+  orbitA += dt * 0.11;
+  const r = 52 + s.w * 4;
+  tmpA.set(s.x + Math.cos(orbitA) * r, s.y + 34 + s.w * 2, s.z + Math.sin(orbitA) * r);
+  for (let t = 0.15; t <= 1.001; t += 0.1) {
+    const g = world.surface(s.x + (tmpA.x - s.x) * t, s.z + (tmpA.z - s.z) * t) + 4;
+    const need = s.y + (g - s.y) / t;
+    if (tmpA.y < need) tmpA.y = need;
+  }
+  if (!camInit) {
+    camera.position.copy(tmpA);
+    lookS.set(s.x, s.y, s.z);
+    camInit = true;
+  }
+  camera.position.lerp(tmpA, Math.min(1, dt * 0.9));
+  lookS.lerp(tmpB.set(s.x + Math.cos(s.a) * 8, s.y, s.z + Math.sin(s.a) * 8), Math.min(1, dt * 1.6));
+  camera.lookAt(lookS);
+  camera.fov += (55 - camera.fov) * Math.min(1, dt * 2);
   camera.updateProjectionMatrix();
 }
 
@@ -630,6 +788,7 @@ function updateLabels() {
     const el = labels[n++];
     el.hidden = false;
     el.style.transform = `translate(${((pv.x + 1) / 2) * W}px, ${((1 - pv.y) / 2) * H}px)`;
+    el.style.opacity = showAll ? "1" : String(Math.max(0, Math.min(1, (1 - camera.position.distanceTo(tmpA.set(s.x, s.y, s.z)) / 240) * 2.2)) * Math.min(1, (1.05 - Math.abs(pv.x)) * 6));
     let cls = "";
     if (!showAll && F.alive) {
       const r = F.m / s.m;
@@ -664,6 +823,14 @@ function hud(dt: number) {
   hudT = 0.1;
   const rk = $("rank");
   rk.innerHTML = `#${F.rank}<small>/${race.streams.length}</small>`;
+  if (lastRank && F.rank !== lastRank && st === "play") {
+    const up = F.rank < lastRank;
+    rk.classList.remove("up", "down");
+    void rk.offsetWidth;
+    rk.classList.add(up ? "up" : "down");
+    sfx.rank(up);
+  }
+  lastRank = F.rank;
   rk.classList.toggle("top3", F.rank <= 3);
   $("km").innerHTML = `<b>${race.km(F).toFixed(2)}</b> KM AL MARE`;
   ($("lit").querySelector("b") as HTMLElement).textContent = fmtL(F.m);
@@ -685,7 +852,13 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!race) return;
-  clock += dt;
+  // rallentatore dei momenti forti
+  if (slowT > 0) {
+    slowT -= dt;
+    timeScale += (slowTo - timeScale) * Math.min(1, dt * 12);
+  } else timeScale += (1 - timeScale) * Math.min(1, dt * 2.5);
+  const sdt = dt * timeScale;
+  clock += sdt;
   stT += dt;
   if (capT > 0) {
     capT -= dt;
@@ -714,11 +887,11 @@ function frame(now: number) {
       caption("Scendi a valle.<br>In salita <em>evapori</em>", true, 3);
     }
   }
-  const running = (st === "play" || st === "end" || st === "watch") && !paused;
+  const running = (st === "play" || st === "end" || st === "watch" || st === "menu") && !paused;
   if (running) {
     P.steer = steerKey || steerTouch;
     P.boost = (boostKey || boostTouch) && P.m > 0.12;
-    acc += dt;
+    acc += sdt;
     let k = 0;
     while (acc >= DT && k++ < 4) {
       race.step(DT);
@@ -728,6 +901,23 @@ function frame(now: number) {
     events();
     scenery.syncLakes();
     maps.update(dt);
+    if (P.boost && !wasBoost && st === "play") {
+      sfx.boost();
+      fx.ring(P.x, P.y, P.z, 6 + P.w, 0xffd21f, 0.8);
+      zoomKick = -0.8;
+    }
+    wasBoost = P.boost;
+    // menu: la regia segue i primi della gara dimostrativa; finita, ne parte un'altra
+    if (st === "menu") {
+      if (!race.streams.some((x) => x.alive)) {
+        build();
+        race.autopilot = true;
+      } else if (stT > 11 || !race.streams[focus].alive) {
+        const top = race.streams.filter((x) => x.alive).sort((a, b) => a.rank - b.rank).slice(0, 6);
+        focus = top[Math.floor(Math.random() * top.length)].id;
+        stT = 0;
+      }
+    }
     if (outT > 0) {
       outT -= dt;
       if (outT <= 0 && !endShown) showEnd();
@@ -752,10 +942,15 @@ function frame(now: number) {
     }
   }
   const F = race.streams[focus];
-  water(F.alive ? F.v : 0, F.w, st !== "menu" && F.alive && !paused);
+  const alt = camera.position.y - world.surface(camera.position.x, camera.position.z);
+  const kmSea = race.km(F);
+  ambience({ speed: F.alive ? F.v : 0, width: F.w, on: F.alive && !paused && st !== "intro", altitude: alt, sea: Math.max(0, 1 - kmSea / 1.5), drinking: F.drinking > 0, boost: F.boost, menu: st === "menu" });
+  setIntensity(st === "play" && P.alive ? (P.rank <= 10 ? 0.35 : 0.2) + (P.boost ? 0.3 : 0) + (race.km(P) < 3 ? 0.3 : 0) + (P.rank <= 3 ? 0.2 : 0) : st === "count" ? 0.3 : 0.1);
   updateCamera(dt);
-  view.update(dt, clock, camera.position);
-  scenery.update(clock, camera.position, dt);
+  view.update(sdt, clock, camera.position);
+  scenery.update(clock, camera.position, sdt);
+  veg.update(clock, camera.position);
+  fx.update(clock, sdt, camera.position);
   // nebbia e ombre seguono la telecamera
   const cy = Math.max(0, camera.position.y - world.surface(camera.position.x, camera.position.z));
   const near = 220 + cy * 1.2;
@@ -775,6 +970,7 @@ function frame(now: number) {
     updateLabels();
     hud(dt);
   }
+  document.body.classList.toggle("slow", timeScale < 0.7);
   grade.uniforms.uBlur.value += ((F.alive && F.boost && st !== "watch" ? 1 : 0) + Math.min(0.4, Math.max(0, F.v - 14) * 0.04) - grade.uniforms.uBlur.value) * Math.min(1, dt * 4);
   if (composer) composer.render();
   else renderer.render(scene, camera);

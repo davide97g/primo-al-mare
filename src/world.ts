@@ -33,6 +33,7 @@ export type Puddle = { x: number; z: number; v: number; alive: boolean };
 export class World {
   h = new Float32Array(N * N);
   lakeOf = new Int16Array(N * N).fill(-1);
+  shore = new Int16Array(N * N).fill(-1); // laghi + bordo basso, solo per il disegno
   lakes: Lake[] = [];
   cost = new Float32Array(N * N);
   puddles: Puddle[] = [];
@@ -162,7 +163,8 @@ export class World {
           const nz = gz + (k === 2 ? 1 : k === 3 ? -1 : 0);
           if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
           const j = nx + nz * N;
-          if (!seen[j] && wet(j)) {
+          // stesso pelo d'acqua: conche a quote diverse sono laghi diversi
+          if (!seen[j] && wet(j) && Math.abs(filled[j] - filled[c]) < 0.05) {
             seen[j] = 1;
             stack.push(j);
           }
@@ -188,6 +190,26 @@ export class World {
       const cz = -HALF + (sz / cells.length) * CELL;
       const cap = clamp(0.08 + vol * 0.0022, 0.1, 2.2);
       this.lakes.push({ id, level, floor: floor + 0.4, cur: level, cap, left: cap, cx, cz, r: Math.sqrt(cells.length / Math.PI) * CELL, cells });
+    }
+    // bordo basso (acqua sotto mezzo metro): solo per disegnare la riva dove l'acqua tocca terra, il gioco non lo vede
+    const queue: number[] = [];
+    for (let i = 0; i < N * N; i++) if (this.lakeOf[i] >= 0) {
+      this.shore[i] = this.lakeOf[i];
+      queue.push(i);
+    }
+    while (queue.length) {
+      const c = queue.pop()!;
+      const gx = c % N;
+      const gz = (c / N) | 0;
+      for (let k = 0; k < 4; k++) {
+        const nx = gx + (k === 0 ? 1 : k === 1 ? -1 : 0);
+        const nz = gz + (k === 2 ? 1 : k === 3 ? -1 : 0);
+        if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
+        const j = nx + nz * N;
+        if (this.shore[j] >= 0 || filled[j] - h[j] <= 0.001 || Math.abs(filled[j] - filled[c]) > 0.05) continue;
+        this.shore[j] = this.shore[c];
+        queue.push(j);
+      }
     }
   }
 
