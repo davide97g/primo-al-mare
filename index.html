@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Primo al Mare</title>
+    <meta name="description" content="Battle royale di torrenti: ogni corso d'acqua è un giocatore. Bevi i laghi, taglia fuori i rivali, arriva primo al mare." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --ink: #0b1d2a;
+        --sun: #ffd21f;
+        --sea: #22e6d2;
+        --red: #ff4d5e;
+        --pad-h: 0px;
+        --sx: max(12px, env(safe-area-inset-left));
+        --sy: max(10px, env(safe-area-inset-top));
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe0ea; touch-action: none; -webkit-user-select: none; user-select: none; font-family: "Rubik", system-ui, sans-serif; color: #fff; }
+      body.has-pad { --pad-h: calc(clamp(96px, 15vh, 128px) + env(safe-area-inset-bottom)); }
+      @media (orientation: landscape) and (max-height: 540px) { body.has-pad { --pad-h: calc(82px + env(safe-area-inset-bottom)); } }
+      canvas#c { display: block; position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - var(--pad-h)); }
+      [hidden] { display: none !important; }
+      .cap { font-weight: 900; text-transform: uppercase; letter-spacing: 0.01em; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35), 0 0 18px rgba(0, 0, 0, 0.35); }
+      .cap em { font-style: normal; color: var(--sun); }
+
+      /* HUD */
+      #hud { position: fixed; inset: 0 0 var(--pad-h) 0; pointer-events: none; z-index: 3; }
+      #stats { position: absolute; right: var(--sx); top: calc(var(--sy) + 40px); text-align: right; line-height: 1.05; }
+      #rank { font-size: clamp(38px, 8vmin, 64px); font-weight: 900; color: #ffb3bb; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); }
+      #rank.top3 { color: var(--sun); }
+      #rank small { font-size: 0.42em; color: #fff; }
+      #km, #lit, #alive { font-size: clamp(13px, 2.4vmin, 17px); font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+      #km b, #lit b { font-size: 1.25em; font-weight: 900; }
+      #lit svg { width: 0.9em; height: 0.9em; vertical-align: -0.08em; fill: var(--sea); }
+      #mute { position: absolute; right: var(--sx); top: var(--sy); pointer-events: auto; border: 0; border-radius: 10px; background: rgba(11, 29, 42, 0.55); color: #fff; font: 700 12px Rubik, sans-serif; padding: 8px 10px; cursor: pointer; }
+      #feed { position: absolute; left: var(--sx); top: var(--sy); display: grid; gap: 4px; max-width: min(48vw, 360px); }
+      #feed div { font-size: 12.5px; font-weight: 700; padding: 4px 9px; border-radius: 8px; background: rgba(11, 29, 42, 0.5); width: fit-content; transition: opacity 0.6s; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.4); }
+      #feed i { font-style: normal; }
+      #mini { position: absolute; left: var(--sx); bottom: max(12px, env(safe-area-inset-bottom)); width: clamp(120px, 22vmin, 200px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; border: 3px solid rgba(255, 255, 255, 0.85); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); pointer-events: auto; cursor: pointer; background: #1d6f95; }
+      body.has-pad #mini { bottom: 10px; width: clamp(96px, 26vmin, 140px); }
+      #mini canvas, #big canvas { width: 100%; height: 100%; display: block; }
+      #boost { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); translate: -50% 0; display: grid; justify-items: center; gap: 4px; font-size: 12px; font-weight: 700; opacity: 0.95; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+      body.has-pad #boost { display: none; }
+      #boost .bar { width: 160px; height: 8px; border-radius: 9px; background: rgba(11, 29, 42, 0.5); overflow: hidden; }
+      #boost .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--sea), #fff); }
+      #boost.on .bar i { background: linear-gradient(90deg, var(--sun), #fff); }
+      #caption { position: absolute; left: 50%; top: 22%; translate: -50% 0; text-align: center; font-size: clamp(26px, 6.2vmin, 58px); line-height: 1.04; width: 94vw; transition: opacity 0.25s, scale 0.25s; }
+      #caption.off { opacity: 0; scale: 0.94; }
+      #caption.low { top: auto; bottom: 15%; font-size: clamp(20px, 4.6vmin, 40px); }
+      #count { position: absolute; left: 50%; top: 40%; translate: -50% -50%; font-size: clamp(70px, 20vmin, 170px); color: var(--sun); }
+      #count.pop { animation: pop 0.6s cubic-bezier(0.2, 1.7, 0.4, 1); }
+      @keyframes pop { from { scale: 1.8; opacity: 0; } to { scale: 1; opacity: 1; } }
+      #toasts { position: absolute; left: 50%; top: 58%; translate: -50% 0; display: grid; justify-items: center; gap: 4px; }
+      #toasts div { font-size: clamp(16px, 3.4vmin, 26px); animation: rise 1.4s ease-out forwards; white-space: nowrap; }
+      #toasts .bad { color: #ffc0c6; }
+      @keyframes rise { 0% { opacity: 0; translate: 0 14px; scale: 0.8; } 12% { opacity: 1; translate: 0 0; scale: 1.06; } 75% { opacity: 1; } 100% { opacity: 0; translate: 0 -30px; } }
+      #labels { position: fixed; inset: 0 0 var(--pad-h) 0; pointer-events: none; z-index: 2; overflow: hidden; }
+      #labels div { position: absolute; left: 0; top: 0; font-size: 11.5px; font-weight: 700; white-space: nowrap; padding: 1px 6px 2px; border-radius: 6px; background: rgba(11, 29, 42, 0.45); translate: -50% -100%; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5); }
+      #labels div::after { content: ""; position: absolute; left: 50%; top: 100%; width: 1px; height: 10px; background: rgba(255, 255, 255, 0.7); }
+      #labels .eat { background: rgba(214, 33, 58, 0.85); }
+      #labels .big { background: rgba(214, 120, 33, 0.8); }
+      #labels .prey { background: rgba(28, 160, 100, 0.8); }
+      #warn { position: fixed; inset: 0; pointer-events: none; z-index: 1; box-shadow: inset 0 0 90px rgba(255, 40, 60, 0.0); transition: box-shadow 0.3s; }
+      #warn.on { box-shadow: inset 0 0 70px rgba(255, 40, 60, 0.35); }
+
+      /* comandi touch: barra sotto il campo */
+      #pad { position: fixed; left: 0; right: 0; bottom: 0; height: var(--pad-h); padding: 10px max(14px, env(safe-area-inset-left)) calc(10px + env(safe-area-inset-bottom)); display: none; gap: 14px; align-items: stretch; background: linear-gradient(#123448, #0b1d2a); z-index: 4; }
+      body.has-pad #pad { display: flex; }
+      #slider { flex: 1.4; position: relative; border-radius: 18px; background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.18); touch-action: none; }
+      #slider::before { content: "◀   STERZA   ▶"; position: absolute; inset: 0; display: grid; place-items: center; font-weight: 900; font-size: 13px; letter-spacing: 0.12em; opacity: 0.35; }
+      #knob { position: absolute; top: 50%; left: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #bffcf5, var(--sea)); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+      #boostBtn { flex: 1; border-radius: 18px; border: 0; background: radial-gradient(circle at 50% 30%, #fff2a8, var(--sun)); color: var(--ink); font: 900 18px Rubik, sans-serif; letter-spacing: 0.04em; touch-action: none; box-shadow: 0 5px 0 #b88f00; position: relative; overflow: hidden; }
+      #boostBtn.on { translate: 0 3px; box-shadow: 0 2px 0 #b88f00; }
+      #boostBtn i { position: absolute; left: 0; bottom: 0; height: 6px; background: var(--ink); opacity: 0.35; }
+
+      /* mappa grande */
+      #big { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(6, 18, 28, 0.6); backdrop-filter: blur(3px); }
+      #big .wrap { width: min(92vw, 86vh); aspect-ratio: 1; border-radius: 24px; overflow: hidden; border: 3px solid #fff; position: relative; }
+      #big p { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; text-align: center; font-weight: 700; font-size: 13px; text-shadow: 0 1px 2px #000; }
+
+      /* menu */
+      .screen { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; padding: var(--sy) var(--sx); overflow: auto; background: linear-gradient(180deg, rgba(11, 29, 42, 0.15), rgba(11, 29, 42, 0.75)); }
+      .card { width: min(760px, 100%); display: grid; gap: 16px; justify-items: center; text-align: center; }
+      h1 { margin: 0; font-size: clamp(46px, 11vmin, 104px); line-height: 0.9; font-weight: 900; text-transform: uppercase; letter-spacing: -0.01em; text-shadow: 0 5px 0 var(--ink), 0 0 40px rgba(34, 230, 210, 0.5); }
+      h1 em { font-style: normal; color: var(--sea); }
+      .sub { margin: 0; font-size: clamp(14px, 2.6vmin, 19px); font-weight: 700; max-width: 560px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+      .sub b { color: var(--sun); }
+      #maps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; }
+      .map { border: 3px solid rgba(255, 255, 255, 0.25); border-radius: 18px; background: rgba(11, 29, 42, 0.65); color: #fff; padding: 8px 8px 10px; cursor: pointer; display: grid; gap: 6px; font: inherit; text-align: left; transition: border-color 0.15s, translate 0.15s; }
+      .map:hover { translate: 0 -2px; }
+      .map.sel { border-color: var(--sun); box-shadow: 0 0 0 3px rgba(255, 210, 31, 0.3); }
+      .map canvas { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #1d6f95; display: block; }
+      .map b { font-size: 15px; font-weight: 900; }
+      .map span { font-size: 12px; opacity: 0.8; font-weight: 500; }
+      .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center; }
+      input#name { font: 700 16px Rubik, sans-serif; padding: 12px 14px; border-radius: 14px; border: 2px solid rgba(255, 255, 255, 0.35); background: rgba(11, 29, 42, 0.7); color: #fff; width: 190px; text-align: center; }
+      .btn { font: 900 20px Rubik, sans-serif; text-transform: uppercase; padding: 14px 30px; border-radius: 16px; border: 0; cursor: pointer; background: var(--sun); color: var(--ink); box-shadow: 0 5px 0 #b88f00; }
+      .btn:active { translate: 0 3px; box-shadow: 0 2px 0 #b88f00; }
+      .btn.ghost { background: rgba(255, 255, 255, 0.15); color: #fff; box-shadow: 0 5px 0 rgba(0, 0, 0, 0.3); font-size: 15px; padding: 12px 18px; }
+      .how { font-size: 13px; font-weight: 500; opacity: 0.9; line-height: 1.55; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); max-width: 640px; }
+      .how b { font-weight: 900; }
+      kbd { font: 700 11px Rubik, sans-serif; padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.2); }
+      #end h2 { margin: 0; font-size: clamp(64px, 18vmin, 160px); font-weight: 900; line-height: 0.9; color: var(--sun); text-shadow: 0 6px 0 var(--ink); }
+      #end h2.lose { color: #ffb3bb; font-size: clamp(40px, 10vmin, 90px); }
+      #end .why { font-size: clamp(18px, 3.4vmin, 26px); font-weight: 900; text-transform: uppercase; }
+      #end .grid { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 22px; font-weight: 700; font-size: 13px; }
+      #end .grid b { display: block; font-size: 22px; font-weight: 900; }
+      #podium { font-size: 14px; font-weight: 700; line-height: 1.6; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+      #loading { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: #0b1d2a; font-weight: 900; font-size: 22px; letter-spacing: 0.05em; }
+      @media (max-width: 600px) {
+        #maps { gap: 7px; }
+        .map { padding: 5px 5px 7px; border-radius: 14px; }
+        .map span { display: none; }
+        .map b { font-size: 12px; }
+        #end .grid { grid-template-columns: repeat(2, auto); }
+        #feed div { font-size: 11px; }
+        #feed div:nth-child(n + 4) { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="warn"></div>
+    <div id="labels"></div>
+    <div id="hud" hidden>
+      <div id="feed"></div>
+      <button id="mute">♪ ON</button>
+      <div id="stats">
+        <div id="rank">#80<small>/80</small></div>
+        <div id="km"><b>0.00</b> KM AL MARE</div>
+        <div id="lit"><svg viewBox="0 0 10 14"><path d="M5 0C5 0 0 6.5 0 9.2A5 5 0 0 0 10 9.2C10 6.5 5 0 5 0Z" /></svg> <b>0</b> L</div>
+        <div id="alive">80 TORRENTI IN GARA</div>
+      </div>
+      <div id="mini"><canvas width="256" height="256"></canvas></div>
+      <div id="boost"><div class="bar"><i></i></div><span><kbd>SPAZIO</kbd> ONDATA · <kbd>M</kbd> MAPPA</span></div>
+      <div id="caption" class="cap off"></div>
+      <div id="count" class="cap" hidden></div>
+      <div id="toasts" class="cap"></div>
+    </div>
+    <div id="pad">
+      <div id="slider"><div id="knob"></div></div>
+      <button id="boostBtn">ONDATA<i></i></button>
+    </div>
+    <div id="big" hidden><div class="wrap"><canvas width="512" height="512"></canvas><p>Tocca o premi M per chiudere</p></div></div>
+
+    <div id="menu" class="screen" hidden>
+      <div class="card">
+        <h1>Primo<br /><em>al Mare</em></h1>
+        <p class="sub">Battle royale di torrenti. <b>Ogni corso d'acqua è un giocatore</b>: scendi dai monti, bevi i laghi per crescere, taglia fuori chi è più piccolo e arriva per primo al mare.</p>
+        <div id="maps"></div>
+        <div class="row">
+          <input id="name" maxlength="14" placeholder="Il tuo nome" />
+          <button class="btn ghost" id="reroll" title="Un'altra isola con la stessa forma">🎲 Nuova isola</button>
+          <button class="btn" id="play">Gioca</button>
+        </div>
+        <div class="how">
+          <b>Comandi</b>: <kbd>←</kbd> <kbd>→</kbd> o <kbd>A</kbd> <kbd>D</kbd> sterzi, <kbd>SPAZIO</kbd> ondata (corri di più ma evapori), <kbd>M</kbd> mappa, <kbd>P</kbd> pausa. Sul telefono: cursore e tasto nella barra in basso.<br />
+          L'acqua scende da sola a valle: in salita rallenti e perdi litri. Se sei <b>più grosso</b> passi sopra gli altri torrenti e rubi acqua; se sbatti contro uno <b>molto più grosso</b> ti assorbe. Se resti a secco, sei fuori.
+        </div>
+      </div>
+    </div>
+
+    <div id="end" class="screen" hidden>
+      <div class="card">
+        <h2 id="endRank">#1</h2>
+        <div class="why cap" id="endWhy"></div>
+        <div class="grid" id="endStats"></div>
+        <div id="podium"></div>
+        <div class="row">
+          <button class="btn ghost" id="watch">Guarda la gara</button>
+          <button class="btn ghost" id="toMenu">Cambia mappa</button>
+          <button class="btn" id="again">Rigioca</button>
+        </div>
+      </div>
+    </div>
+    <div id="loading">GENERO L'ISOLA…</div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

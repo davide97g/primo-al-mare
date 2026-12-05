@@ -1,0 +1,753 @@
+// Primo al Mare: battle royale di torrenti. Menu, intro dall'alto, gara, telecamera, HUD, comandi.
+import * as THREE from "three";
+import { isMuted, music, sfx, toggleMute, unlock, water } from "./audio";
+import { Maps, relief } from "./map2d";
+import { EAT, RATIO, Race, Stream } from "./race";
+import { StreamView } from "./streams";
+import { FOG, buildScenery, type Scenery } from "./terrain";
+import { MAPS, World, type MapId } from "./world";
+
+const Q = new URLSearchParams(location.search);
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const hasPad = matchMedia("(pointer: coarse)").matches || Q.has("touch");
+const lite = hasPad || Q.has("lite");
+if (hasPad) document.body.classList.add("has-pad");
+const fmtL = (m: number) => Math.round(m * 1e6).toLocaleString("it-IT");
+
+// ---------- three ----------
+const canvas = $<HTMLCanvasElement>("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lite || devicePixelRatio < 2, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(devicePixelRatio, lite ? 1.6 : 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = !lite && !Q.has("noshadow");
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(FOG, 250, 1500);
+scene.background = FOG;
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 9000);
+
+function resize() {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  view?.setPixelScale(h * renderer.getPixelRatio());
+}
+addEventListener("resize", resize);
+
+// ---------- stato ----------
+type St = "menu" | "intro" | "count" | "play" | "end" | "watch";
+let st: St = "menu";
+let mapId: MapId = (Q.get("map") as MapId) || (localStorage.getItem("pam-map") as MapId) || "isola";
+let seed = Number(Q.get("seed") ?? localStorage.getItem("pam-seed-" + mapId) ?? 1);
+let world: World;
+let race: Race;
+let scenery: Scenery;
+let view: StreamView;
+let maps: Maps;
+let fresh = false; // la gara costruita non è ancora partita
+let stT = 0; // tempo nello stato
+let clock = 0;
+let acc = 0;
+let paused = false;
+let focus = 0;
+let steerKey = 0;
+let steerTouch = 0;
+let boostKey = false;
+let boostTouch = false;
+let shake = 0;
+let endShown = false;
+let orbitA = 0;
+const name = () => (($<HTMLInputElement>("name").value || "TU").trim().slice(0, 14) || "TU");
+
+function build() {
+  if (scenery) {
+    scene.remove(scenery.group, view.group);
+    scene.traverse(() => {});
+    disposeGroup(scenery.group);
+    disposeGroup(view.group);
+  }
+  world = new World(mapId, seed);
+  race = new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
+  race.autopilot = Q.has("bot");
+  scenery = buildScenery(world, { shadows: renderer.shadowMap.enabled, lite });
+  view = new StreamView(race, world, scenery.fogMats);
+  maps = new Maps(race, world);
+  scene.add(scenery.group, view.group);
+  focus = race.player.id;
+  fresh = true;
+  endShown = false;
+  resize();
+  (window as any).game = { race, world, camera, renderer, scene, view, setState, get st() { return st; } };
+}
+
+function disposeGroup(g: THREE.Object3D) {
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) m.geometry.dispose();
+    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+    else mat?.dispose();
+  });
+}
+
+function setState(s: St) {
+  st = s;
+  stT = 0;
+  $("menu").hidden = s !== "menu";
+  $("end").hidden = s !== "end";
+  $("hud").hidden = s === "menu" || s === "end";
+  $("count").hidden = s !== "count";
+  if (s !== "intro") caption("");
+  if (s === "count") fresh = false;
+  music(s !== "menu");
+}
+
+// ---------- menu ----------
+function menu() {
+  const box = $("maps");
+  box.innerHTML = "";
+  for (const m of MAPS) {
+    const b = document.createElement("button");
+    b.className = "map" + (m.id === mapId ? " sel" : "");
+    b.innerHTML = `<canvas width="160" height="160"></canvas><b>${m.name}</b><span>${m.desc}</span>`;
+    b.onclick = () => {
+      if (mapId === m.id) return;
+      mapId = m.id;
+      seed = Number(localStorage.getItem("pam-seed-" + mapId) ?? 1);
+      localStorage.setItem("pam-map", mapId);
+      box.querySelectorAll(".map").forEach((x) => x.classList.toggle("sel", x === b));
+      loading(() => build());
+    };
+    box.appendChild(b);
+  }
+  thumbs();
+}
+function thumbs() {
+  const cvs = [...document.querySelectorAll<HTMLCanvasElement>("#maps canvas")];
+  MAPS.forEach((m, i) => {
+    setTimeout(() => {
+      const s = Number(localStorage.getItem("pam-seed-" + m.id) ?? 1);
+      const w = m.id === mapId && world?.seed === s ? world : new World(m.id, s);
+      cvs[i].getContext("2d")!.drawImage(relief(w, 160), 0, 0);
+    }, 60 + i * 30);
+  });
+}
+function loading(fn: () => void) {
+  $("loading").hidden = false;
+  setTimeout(() => {
+    fn();
+    $("loading").hidden = true;
+  }, 30);
+}
+$("play").onclick = () => {
+  unlock();
+  localStorage.setItem("pam-name", name());
+  if (!fresh || race.player.name !== name()) loading(() => { build(); startIntro(); });
+  else startIntro();
+};
+$("reroll").onclick = () => {
+  seed = Math.floor(Math.random() * 9000) + 2;
+  localStorage.setItem("pam-seed-" + mapId, String(seed));
+  loading(() => {
+    build();
+    thumbs();
+  });
+};
+$<HTMLInputElement>("name").value = localStorage.getItem("pam-name") ?? "";
+$("again").onclick = () => {
+  unlock();
+  loading(() => {
+    build();
+    startIntro();
+  });
+};
+$("toMenu").onclick = () => {
+  loading(() => {
+    build();
+    setState("menu");
+    menu();
+  });
+};
+$("watch").onclick = () => setState("watch");
+$("mute").onclick = () => {
+  unlock();
+  $("mute").textContent = toggleMute() ? "♪ OFF" : "♪ ON";
+};
+$("mute").textContent = isMuted() ? "♪ OFF" : "♪ ON";
+
+// ---------- intro ----------
+let introIds: number[] = [];
+function startIntro() {
+  setState("intro");
+  focus = race.player.id;
+  introIds = race.streams.map((s) => s.id).sort(() => Math.random() - 0.5).slice(0, 26);
+  if (!introIds.includes(focus)) introIds.push(focus);
+  caption("Ogni torrente<br><em>è un giocatore</em>");
+}
+function skipIntro() {
+  if (st === "intro") startCount();
+}
+let lastCount = -1;
+function startCount() {
+  setState("count");
+  lastCount = -1;
+}
+
+// ---------- didascalie e messaggi ----------
+let capT = 0;
+function caption(html: string, low = false, dur = 0) {
+  const c = $("caption");
+  if (!html) {
+    c.classList.add("off");
+    return;
+  }
+  c.innerHTML = html;
+  c.classList.toggle("low", low);
+  c.classList.remove("off");
+  capT = dur;
+}
+const hintsDone = new Set<string>();
+let hintGap = 0;
+function hint(key: string, html: string) {
+  if (hintsDone.has(key) || hintGap > 0 || st !== "play") return;
+  hintsDone.add(key);
+  hintGap = 5;
+  caption(html, true, 3.2);
+}
+function toast(html: string, bad = false) {
+  const box = $("toasts");
+  const d = document.createElement("div");
+  d.innerHTML = html;
+  if (bad) d.className = "bad";
+  box.appendChild(d);
+  while (box.children.length > 3) box.firstChild!.remove();
+  setTimeout(() => d.remove(), 1400);
+}
+function feed(html: string) {
+  const box = $("feed");
+  const d = document.createElement("div");
+  d.innerHTML = html;
+  box.prepend(d);
+  while (box.children.length > 6) box.lastChild!.remove();
+  setTimeout(() => (d.style.opacity = "0"), 5500);
+  setTimeout(() => d.remove(), 6200);
+}
+const tag = (s: Stream) => `<i style="color:#${s.color.toString(16).padStart(6, "0")}">${esc(s.name)}</i>`;
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// ---------- eventi della gara ----------
+let drinkAcc = 0;
+let drinkT = 0;
+function events() {
+  const P = race.player;
+  for (const e of race.events) {
+    switch (e.t) {
+      case "puddle":
+        scenery.hidePuddle(e.k);
+        if (e.a === P.id) {
+          toast(`+${fmtL(e.v)} L`);
+          sfx.splash(0.6);
+        }
+        break;
+      case "lake":
+        if (e.a === P.id) {
+          drinkAcc += e.v;
+          drinkT = 0.45;
+          sfx.gulp();
+        }
+        break;
+      case "cut": {
+        const a = race.streams[e.a];
+        const b = race.streams[e.b];
+        if (a.id === P.id) {
+          toast(`Tagliato fuori ${esc(b.name)}! <em>+${fmtL(e.v * 0.75)} L</em>`);
+          sfx.cut();
+          view.burst(b.x, b.y, b.z, b.color, 30, 9);
+        } else if (b.id === P.id) {
+          toast(`${esc(a.name)} ti ha tagliato! −${fmtL(e.v)} L`, true);
+          sfx.hurt();
+          shake = 0.6;
+        }
+        break;
+      }
+      case "bump":
+        sfx.bump();
+        shake = Math.max(shake, 0.25);
+        break;
+      case "absorb": {
+        const a = race.streams[e.a];
+        const b = race.streams[e.b];
+        feed(`${tag(a)} ha assorbito ${tag(b)}`);
+        view.burst(b.x, b.y, b.z, b.color, 50, 12);
+        if (a.id === P.id) {
+          toast(`Hai assorbito ${esc(b.name)}! <em>+${fmtL(b.m * 0.6 + 0.02)} L</em>`);
+          sfx.cut();
+        }
+        if (b.id === P.id) {
+          sfx.dead();
+          shake = 1;
+          playerOut();
+        }
+        break;
+      }
+      case "dry": {
+        const a = race.streams[e.a];
+        feed(`${tag(a)} è rimasto a secco`);
+        if (a.id === P.id) {
+          sfx.dead();
+          playerOut();
+        }
+        break;
+      }
+      case "arrive": {
+        const a = race.streams[e.a];
+        feed(`${tag(a)} è arrivato al mare <em>#${e.place}</em>`);
+        view.burst(a.x, 1, a.z, a.color, 80, 16);
+        if (a.id === P.id) {
+          if (e.place === 1) sfx.win();
+          else sfx.arrive();
+          playerOut();
+        }
+        break;
+      }
+    }
+  }
+  race.events.length = 0;
+  if (drinkT > 0) {
+    drinkT -= 1 / 60;
+    if (drinkT <= 0 && drinkAcc > 0.005) {
+      toast(`Lago! <em>+${fmtL(drinkAcc)} L</em>`);
+      drinkAcc = 0;
+    }
+  }
+}
+
+let outT = -1;
+function playerOut() {
+  outT = 1.8;
+}
+
+function showEnd() {
+  const P = race.player;
+  race.ranks();
+  endShown = true;
+  setState("end");
+  const r = $("endRank");
+  const why = $("endWhy");
+  r.className = "";
+  if (P.state === "sea") {
+    r.textContent = `#${P.place}`;
+    why.innerHTML = P.place === 1 ? "<em>Primo al mare!</em>" : P.place <= 3 ? "Sul podio, al mare" : "Al mare";
+  } else {
+    r.textContent = `#${P.rank}`;
+    r.className = "lose";
+    why.innerHTML = P.cause === "secco" ? "Sei rimasto a secco" : `Assorbito da ${tag(race.streams[P.by])}`;
+  }
+  const t = P.endT;
+  $("endStats").innerHTML = [
+    ["Tempo", `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`],
+    ["Litri bevuti", fmtL(P.stats.liters)],
+    ["Laghi", P.stats.lakes],
+    ["Tagli · assorbiti", `${P.stats.cuts} · ${P.stats.absorbed}`],
+  ]
+    .map(([a, b]) => `<div>${a}<b>${b}</b></div>`)
+    .join("");
+  podium();
+}
+function podium() {
+  const sea = race.streams.filter((s) => s.state === "sea").sort((a, b) => a.place - b.place).slice(0, 3);
+  $("podium").innerHTML = sea.length ? sea.map((s) => `#${s.place} ${tag(s)} · ${s.endT.toFixed(1)} s`).join("<br>") : "Nessuno è ancora arrivato al mare";
+}
+
+// ---------- comandi ----------
+addEventListener("keydown", (e) => {
+  if ((e.target as HTMLElement).tagName === "INPUT") {
+    if (e.key === "Enter") $("play").click();
+    return;
+  }
+  unlock();
+  const k = e.key.toLowerCase();
+  if (st === "intro") {
+    skipIntro();
+    return;
+  }
+  if (k === "arrowleft" || k === "a") {
+    steerKey = -1;
+    if (st === "watch") cycle(-1);
+  }
+  if (k === "arrowright" || k === "d") {
+    steerKey = 1;
+    if (st === "watch") cycle(1);
+  }
+  if (k === " " || k === "shift" || k === "arrowup" || k === "w") {
+    boostKey = true;
+    e.preventDefault();
+  }
+  if (k === "m" || k === "tab") {
+    e.preventDefault();
+    bigMap(!bigOn);
+  }
+  if ((k === "p" || k === "escape") && (st === "play" || st === "count")) {
+    paused = !paused;
+    caption(paused ? "Pausa" : "");
+  }
+  if ((k === "escape" || k === "enter") && st === "watch") setState("end");
+});
+addEventListener("keyup", (e) => {
+  const k = e.key.toLowerCase();
+  if ((k === "arrowleft" || k === "a") && steerKey < 0) steerKey = 0;
+  if ((k === "arrowright" || k === "d") && steerKey > 0) steerKey = 0;
+  if (k === " " || k === "shift" || k === "arrowup" || k === "w") boostKey = false;
+});
+canvas.addEventListener("pointerdown", () => {
+  unlock();
+  skipIntro();
+});
+let bigOn = false;
+function bigMap(on: boolean) {
+  bigOn = on;
+  $("big").hidden = !on;
+}
+$("mini").onclick = () => bigMap(true);
+$("big").onclick = () => bigMap(false);
+function cycle(d: number) {
+  const alive = race.streams.filter((s) => s.alive).sort((a, b) => a.rank - b.rank);
+  if (!alive.length) return;
+  const i = alive.findIndex((s) => s.id === focus);
+  focus = alive[(i + d + alive.length) % alive.length].id;
+}
+// barra touch
+const slider = $("slider");
+const knob = $("knob");
+slider.addEventListener("pointerdown", (e) => {
+  unlock();
+  slider.setPointerCapture(e.pointerId);
+  moveKnob(e);
+});
+slider.addEventListener("pointermove", (e) => {
+  if (slider.hasPointerCapture(e.pointerId)) moveKnob(e);
+});
+const release = () => {
+  steerTouch = 0;
+  knob.style.left = "50%";
+};
+slider.addEventListener("pointerup", release);
+slider.addEventListener("pointercancel", release);
+function moveKnob(e: PointerEvent) {
+  const r = slider.getBoundingClientRect();
+  const x = Math.max(27, Math.min(r.width - 27, e.clientX - r.left));
+  knob.style.left = `${x}px`;
+  const v = (x - r.width / 2) / (r.width / 2 - 27);
+  steerTouch = Math.abs(v) < 0.1 ? 0 : Math.max(-1, Math.min(1, (v - Math.sign(v) * 0.1) / 0.9));
+}
+const bb = $("boostBtn");
+bb.addEventListener("pointerdown", (e) => {
+  unlock();
+  bb.setPointerCapture(e.pointerId);
+  boostTouch = true;
+  bb.classList.add("on");
+});
+const bOff = () => {
+  boostTouch = false;
+  bb.classList.remove("on");
+};
+bb.addEventListener("pointerup", bOff);
+bb.addEventListener("pointercancel", bOff);
+document.addEventListener("pointerdown", () => unlock(), { capture: true });
+
+// ---------- telecamera ----------
+const camPos = new THREE.Vector3();
+const camLook = new THREE.Vector3();
+let camYaw = 0;
+let camInit = false;
+const fixedCam = Q.get("cam")?.split(",").map(Number);
+function chaseTarget(s: Stream, out: THREE.Vector3, look: THREE.Vector3, dt: number) {
+  camYaw += wrapA(s.a - camYaw) * Math.min(1, dt * (s.alive ? 2.6 : 0.4));
+  const fx = Math.cos(camYaw);
+  const fz = Math.sin(camYaw);
+  const dist = 16 + s.w * 2.2 + s.v * 0.35;
+  const hgt = 15 + s.w * 2 + s.v * 0.25;
+  out.set(s.x - fx * dist, s.y + hgt, s.z - fz * dist);
+  // niente colline fra la telecamera e la testa
+  for (let t = 0.15; t <= 1.001; t += 0.085) {
+    const g = world.surface(s.x + (out.x - s.x) * t, s.z + (out.z - s.z) * t) + 2.2;
+    const need = s.y + (g - s.y) / t;
+    if (out.y < need) out.y = need;
+  }
+  look.set(s.x + fx * 12, s.y, s.z + fz * 12);
+}
+const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
+
+function updateCamera(dt: number) {
+  if (fixedCam) {
+    camera.position.set(fixedCam[0], fixedCam[1], fixedCam[2]);
+    camera.lookAt(fixedCam[3], fixedCam[4], fixedCam[5]);
+    return;
+  }
+  const s = race.streams[focus];
+  if (st === "menu") {
+    orbitA += dt * 0.05;
+    camera.position.set(Math.cos(orbitA) * 1250, 620, Math.sin(orbitA) * 1250);
+    camera.lookAt(0, 0, 0);
+    camInit = false;
+    return;
+  }
+  if (st === "intro") {
+    orbitA += dt * 0.06;
+    const t = stT;
+    const oP = tmpA.set(Math.cos(orbitA) * 1050, 560 - t * 25, Math.sin(orbitA) * 1050);
+    const oL = tmpB.set(0, 40, 0);
+    if (t < 3.4) {
+      camera.position.copy(oP);
+      camera.lookAt(oL);
+    } else {
+      camYaw = s.a;
+      chaseTarget(s, camPos, camLook, 1);
+      const k = ease(Math.min(1, (t - 3.4) / 2.8));
+      camera.position.lerpVectors(oP, camPos, k);
+      // la mira scende sulla testa del giocatore
+      const lk = new THREE.Vector3().lerpVectors(oL, camLook, Math.min(1, k * 1.3));
+      camera.lookAt(lk);
+    }
+    camInit = true;
+    return;
+  }
+  if (s.state === "sea") {
+    // giro lento sopra il punto d'arrivo
+    orbitA += dt * 0.25;
+    const r = 60;
+    tmpA.set(s.x + Math.cos(orbitA) * r, 38, s.z + Math.sin(orbitA) * r);
+    camera.position.lerp(tmpA, Math.min(1, dt * 1.5));
+    camera.lookAt(s.x, 0, s.z);
+    return;
+  }
+  chaseTarget(s, camPos, camLook, dt);
+  if (!camInit) {
+    camera.position.copy(camPos);
+    camInit = true;
+  }
+  camera.position.lerp(camPos, Math.min(1, dt * 5));
+  const g = world.surface(camera.position.x, camera.position.z) + 2.5;
+  if (camera.position.y < g) camera.position.y = g;
+  if (shake > 0) {
+    shake = Math.max(0, shake - dt * 2);
+    camera.position.x += (Math.random() - 0.5) * shake;
+    camera.position.y += (Math.random() - 0.5) * shake;
+  }
+  camera.lookAt(camLook);
+  const fov = 60 + Math.min(14, s.v * 0.35) + (s.boost ? 6 : 0);
+  camera.fov += (fov - camera.fov) * Math.min(1, dt * 3);
+  camera.updateProjectionMatrix();
+}
+
+// ---------- etichette ----------
+const labels: HTMLDivElement[] = [];
+for (let i = 0; i < 26; i++) {
+  const d = document.createElement("div");
+  d.hidden = true;
+  $("labels").appendChild(d);
+  labels.push(d);
+}
+const pv = new THREE.Vector3();
+function updateLabels() {
+  const F = race.streams[focus];
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  let n = 0;
+  let danger = false;
+  const showAll = st === "intro";
+  const cand: [Stream, number][] = [];
+  if (st !== "menu" && st !== "end") {
+    for (const s of race.streams) {
+      if (!s.alive) continue;
+      if (showAll ? !introIds.includes(s.id) : s.id === focus) continue;
+      const d = camera.position.distanceTo(pv.set(s.x, s.y, s.z));
+      if (!showAll && d > 240) continue;
+      cand.push([s, d]);
+    }
+  }
+  cand.sort((a, b) => a[1] - b[1]);
+  for (const [s] of cand) {
+    if (n >= labels.length) break;
+    pv.set(s.x, s.y + s.w + 2.5, s.z).project(camera);
+    if (pv.z > 1 || Math.abs(pv.x) > 1.05 || Math.abs(pv.y) > 1.05) continue;
+    const el = labels[n++];
+    el.hidden = false;
+    el.style.transform = `translate(${((pv.x + 1) / 2) * W}px, ${((1 - pv.y) / 2) * H}px)`;
+    let cls = "";
+    if (!showAll && F.alive) {
+      const r = F.m / s.m;
+      const diff = Math.abs(F.m - s.m) > 0.12;
+      if (r < EAT) cls = "eat";
+      else if (r < 1 / RATIO && diff) cls = "big";
+      else if (r > RATIO && diff) cls = "prey";
+      if (cls === "eat") {
+        const ahead = (s.x - F.x) * Math.cos(F.a) + (s.z - F.z) * Math.sin(F.a);
+        if (ahead > -5 && Math.hypot(s.x - F.x, s.z - F.z) < 35) {
+          danger = true;
+          hint("big", "Pianifica il percorso<br>o ti <em>tagliano fuori</em>");
+        }
+      }
+      if (cls === "prey" && Math.hypot(s.x - F.x, s.z - F.z) < 50) hint("prey", "Sei più grosso:<br><em>passagli sopra</em>");
+    }
+    if (el.className !== cls) el.className = cls;
+    const txt = s.player ? `${s.name} (tu)` : s.name;
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  for (let i = n; i < labels.length; i++) labels[i].hidden = true;
+  $("warn").classList.toggle("on", danger && st === "play");
+}
+
+// ---------- HUD ----------
+let hudT = 0;
+function hud(dt: number) {
+  hudT -= dt;
+  const F = race.streams[focus];
+  const bar = $("boost").querySelector("i") as HTMLElement;
+  if (hudT > 0) return;
+  hudT = 0.1;
+  const rk = $("rank");
+  rk.innerHTML = `#${F.rank}<small>/${race.streams.length}</small>`;
+  rk.classList.toggle("top3", F.rank <= 3);
+  $("km").innerHTML = `<b>${race.km(F).toFixed(2)}</b> KM AL MARE`;
+  ($("lit").querySelector("b") as HTMLElement).textContent = fmtL(F.m);
+  const alive = race.streams.filter((s) => s.alive).length;
+  $("alive").textContent = st === "watch" ? `Guardi ${F.name} · ← → cambia · Invio torna` : `${alive} in gara · ${race.arrived} al mare`;
+  const frac = Math.max(0, Math.min(1, (F.m - 0.12) / 0.6));
+  bar.style.width = `${frac * 100}%`;
+  ($("boostBtn").querySelector("i") as HTMLElement).style.width = `${frac * 100}%`;
+  $("boost").classList.toggle("on", F.boost);
+  maps.drawMini($("mini").querySelector("canvas")!, F.x, F.z, camYaw, 170, focus);
+  if (bigOn) maps.drawBig($("big").querySelector("canvas")!, focus);
+}
+
+// ---------- ciclo ----------
+const DT = 1 / 60;
+let last = performance.now();
+function frame(now: number) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!race) return;
+  clock += dt;
+  stT += dt;
+  if (capT > 0) {
+    capT -= dt;
+    if (capT <= 0) caption("");
+  }
+  hintGap = Math.max(0, hintGap - dt);
+  const P = race.player;
+
+  if (st === "intro") {
+    if (stT > 3.4 && stT - dt <= 3.4) caption("L'obiettivo?<br><em>Primo al mare</em>");
+    if (stT > 6.6) startCount();
+  }
+  if (st === "count") {
+    const n = 3 - Math.floor(stT);
+    if (n !== lastCount) {
+      lastCount = n;
+      const el = $("count");
+      el.textContent = n > 0 ? String(n) : "VIA!";
+      el.classList.remove("pop");
+      void el.offsetWidth;
+      el.classList.add("pop");
+      sfx.beep(n <= 0);
+    }
+    if (stT > 3.6) {
+      setState("play");
+      caption("Scendi a valle.<br>In salita <em>evapori</em>", true, 3);
+    }
+  }
+  const running = (st === "play" || st === "end" || st === "watch") && !paused;
+  if (running) {
+    P.steer = steerKey || steerTouch;
+    P.boost = (boostKey || boostTouch) && P.m > 0.12;
+    acc += dt;
+    let k = 0;
+    while (acc >= DT && k++ < 4) {
+      race.step(DT);
+      acc -= DT;
+    }
+    if (k >= 4) acc = 0;
+    events();
+    scenery.syncLakes();
+    maps.update(dt);
+    if (outT > 0) {
+      outT -= dt;
+      if (outT <= 0 && !endShown) showEnd();
+    }
+    if (st === "end" || st === "watch") podium();
+    // in spettatore: chi seguo è fuori? passa al primo in gara
+    if (st === "watch" && !race.streams[focus].alive) {
+      const by = race.streams[focus].by;
+      if (by >= 0 && race.streams[by].alive) focus = by;
+      else if (race.streams[focus].state === "dead") cycle(1);
+    }
+    if (st === "play" && P.alive) {
+      // suggerimenti
+      for (const L of world.lakes) {
+        if (L.left > 0.1 && Math.hypot(L.cx - P.x, L.cz - P.z) < 110) {
+          hint("lake", "Bevi i laghi<br>per <em>crescere</em>");
+          break;
+        }
+      }
+      if (race.km(P) < 2.2) hint("sprint", "Ultimo tratto:<br><em>ondata!</em>");
+      if (P.m < 0.1) hint("dry", "Stai <em>evaporando</em>:<br>cerca acqua!");
+    }
+  }
+  const F = race.streams[focus];
+  water(F.alive ? F.v : 0, F.w, st !== "menu" && F.alive && !paused);
+  updateCamera(dt);
+  view.update(dt, clock, camera.position);
+  scenery.update(clock, camera.position);
+  // nebbia e ombre seguono la telecamera
+  const cy = Math.max(0, camera.position.y - world.surface(camera.position.x, camera.position.z));
+  const near = 220 + cy * 1.2;
+  const far = 1250 + cy * 3.2;
+  (scene.fog as THREE.Fog).near = near;
+  (scene.fog as THREE.Fog).far = far;
+  for (const m of scenery.fogMats) {
+    m.uniforms.uFogNear.value = near;
+    m.uniforms.uFogFar.value = far;
+  }
+  const sd = scenery.sun;
+  const tx = st === "menu" || st === "intro" ? 0 : F.x;
+  const tz = st === "menu" || st === "intro" ? 0 : F.z;
+  sd.target.position.set(tx, world.surface(tx, tz), tz);
+  sd.position.set(tx + 200, world.surface(tx, tz) + 240, tz + 120);
+  if (st !== "menu") {
+    updateLabels();
+    hud(dt);
+  }
+  renderer.render(scene, camera);
+}
+
+// ---------- avvio ----------
+setTimeout(() => {
+  build();
+  $("loading").hidden = true;
+  if (Q.has("t")) {
+    const T = Number(Q.get("t"));
+    while (race.t < T) {
+      race.step(DT);
+      events();
+    }
+    scenery.syncLakes();
+    maps.update(10);
+  }
+  if (Q.has("play") || Q.has("t")) {
+    setState(Q.has("t") ? "play" : "count");
+    if (Q.has("t")) caption("");
+  } else if (Q.has("intro")) startIntro();
+  else {
+    setState("menu");
+    menu();
+  }
+  requestAnimationFrame(frame);
+}, 20);

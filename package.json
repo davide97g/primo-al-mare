@@ -1,0 +1,20 @@
+{
+  "name": "primo-al-mare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "rm -rf dist && bun build src/main.ts --outfile dist/main.js --minify --target browser && cp -R public/. dist/ && bun -e \"const f='dist/index.html';await Bun.write(f,(await Bun.file('index.html').text()).replace('./main.js','./main.js?v='+Date.now()))\"",
+    "dev": "bun run build && bunx serve dist -l 5411",
+    "check": "tsc --noEmit",
+    "sim": "bun tools/sim.ts",
+    "shot": "bun run build && bun tools/shot.ts"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.170.0",
+    "playwright": "^1.50.0",
+    "typescript": "^7.0.2"
+  }
+}
