@@ -25,7 +25,7 @@ varying vec3 vUv; varying vec3 vW;
 void main(){ vUv = aUv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 const ribbonFS = /* glsl */ `
-uniform float uTime; uniform vec3 uColor; uniform float uHead; uniform float uFade; uniform float uHit; uniform float uSpeed; uniform vec3 uSun;
+uniform float uTime; uniform vec3 uColor; uniform float uTint; uniform float uHead; uniform float uFade; uniform float uHit; uniform float uSpeed; uniform vec3 uSun;
 varying vec3 vUv; varying vec3 vW;
 ${GLSL_NOISE}
 ${FOG_GLSL}
@@ -42,7 +42,7 @@ void main(){
   vec3 shallow = vec3(0.3, 0.8, 0.8);
   vec3 col = mix(deep, shallow, smoothstep(0.1, 0.95, e) * 0.8 + n * 0.2);
   vec3 tint = pow(uColor, vec3(1.0 / 2.2));
-  col = mix(col, tint, 0.3);
+  col = mix(col, tint, uTint);
   // superficie che scorre: normale dal rumore
   float a1 = fbm3(vec2(along * 0.35 - t * 1.4, side * 2.2));
   float a2 = fbm3(vec2(along * 0.9 - t * 2.3, side * 4.5 + 3.0));
@@ -124,7 +124,7 @@ export class StreamView {
       const color = new THREE.Color(s.color);
       const mat = new THREE.ShaderMaterial({
         transparent: true,
-        uniforms: { uTime: { value: 0 }, uColor: { value: color }, uHead: { value: 0 }, uFade: { value: 0 }, uHit: { value: 0 }, uSpeed: { value: 2.5 }, uSun: { value: SUN_DIR }, ...fogUniforms() },
+        uniforms: { uTime: { value: 0 }, uColor: { value: color }, uTint: { value: 0.3 }, uHead: { value: 0 }, uFade: { value: 0 }, uHit: { value: 0 }, uSpeed: { value: 2.5 }, uSun: { value: SUN_DIR }, ...fogUniforms() },
         vertexShader: ribbonVS,
         fragmentShader: ribbonFS,
         polygonOffset: true,

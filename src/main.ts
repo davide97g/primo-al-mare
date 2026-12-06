@@ -956,12 +956,14 @@ const camLook = new THREE.Vector3();
 let camYaw = 0;
 let camInit = false;
 const fixedCam = Q.get("cam")?.split(",").map(Number);
+// ?drone=K: telecamera da drone, più lontana e alta, che gira piano (per le clip: il torrente si vede sbandare)
+const DRONE = Number(Q.get("drone") || 0);
 function chaseTarget(s: Stream, out: THREE.Vector3, look: THREE.Vector3, dt: number) {
-  camYaw += wrapA(s.a - camYaw) * Math.min(1, dt * (s.alive ? 2.6 : 0.4));
+  camYaw += wrapA(s.a - camYaw) * Math.min(1, dt * (s.alive ? (DRONE ? 0.9 : 2.6) : 0.4));
   const fx = Math.cos(camYaw);
   const fz = Math.sin(camYaw);
-  const dist = 16 + s.w * 2.2 + s.v * 0.35;
-  const hgt = 15 + s.w * 2 + s.v * 0.25;
+  const dist = (16 + s.w * 2.2 + s.v * 0.35) * (DRONE || 1);
+  const hgt = (15 + s.w * 2 + s.v * 0.25) * (DRONE ? DRONE * 1.25 : 1);
   out.set(s.x - fx * dist, s.y + hgt, s.z - fz * dist);
   // niente colline fra la telecamera e la testa
   for (let t = 0.15; t <= 1.001; t += 0.085) {
@@ -1052,7 +1054,7 @@ function updateCamera(dt: number) {
   lookS.copy(camLook);
   camera.lookAt(camLook);
   // leggero rollio in curva
-  roll += (-s.steer * 0.05 * Math.min(1, s.v / 12) - roll) * Math.min(1, dt * 3);
+  roll += ((DRONE ? 0 : -s.steer * 0.05 * Math.min(1, s.v / 12)) - roll) * Math.min(1, dt * 3);
   camera.rotateZ(roll);
   zoomKick = Math.max(0, zoomKick - dt * 2.5);
   const fov = 60 + Math.min(14, s.v * 0.35) + (s.boost ? 6 : 0) - zoomKick * 5;
@@ -1376,7 +1378,7 @@ function frame(now: number) {
     hud(dt);
   }
   document.body.classList.toggle("slow", timeScale < 0.7);
-  grade.uniforms.uBlur.value += ((F.alive && F.boost && st !== "watch" ? 1 : 0) + Math.min(0.4, Math.max(0, F.v - 14) * 0.04) - grade.uniforms.uBlur.value) * Math.min(1, dt * 4);
+  grade.uniforms.uBlur.value += ((F.alive && F.boost && st !== "watch" && !DRONE ? 1 : 0) + Math.min(0.4, Math.max(0, F.v - 14) * 0.04) - grade.uniforms.uBlur.value) * Math.min(1, dt * 4);
   if (composer) composer.render();
   else renderer.render(scene, camera);
 }
