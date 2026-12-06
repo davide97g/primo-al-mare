@@ -2,7 +2,7 @@
 //   bun run server   (in un altro terminale)   poi   bun run online
 const URL = process.env.SERVER || "ws://localhost:8799/mare/ws";
 const uuid = () => crypto.randomUUID();
-type C = { ws: WebSocket; msgs: any[]; snaps: number; lastT: number };
+type C = { ws: WebSocket; msgs: any[]; snaps: number; lastT: number; snap?: DataView };
 function client(nick: string): Promise<C> {
   return new Promise((res) => {
     const ws = new WebSocket(URL);
@@ -11,7 +11,8 @@ function client(nick: string): Promise<C> {
     ws.onmessage = (e) => {
       if (e.data instanceof ArrayBuffer) {
         c.snaps++;
-        c.lastT = new DataView(e.data).getFloat32(1, true);
+        c.snap = new DataView(e.data);
+        c.lastT = c.snap.getFloat32(1, true);
       } else c.msgs.push(JSON.parse(e.data as string));
     };
     ws.onopen = () => {
@@ -40,6 +41,17 @@ send(a, { t: "start" });
 await wait(1500);
 const go = last(b, "go");
 console.log("go:", go.map, go.seed, "nomi", go.names.join(","), "B è", go.you, "pre", go.pre);
+// scelta del punto: B si mette al posto di un bot (prima del via)
+const at = (dv: DataView, i: number) => [dv.getInt16(5 + i * 9, true) / 10, dv.getInt16(5 + i * 9 + 2, true) / 10];
+const n = (b.snap!.byteLength - 5) / 9;
+const humans = [...Array(n).keys()].filter((i) => b.snap!.getUint8(5 + i * 9 + 8) & 64);
+const bot = [...Array(n).keys()].find((i) => !humans.includes(i))!;
+const target = at(b.snap!, bot);
+send(b, { t: "spot", id: bot });
+send(a, { t: "spot", id: humans[1] }); // un'altra persona: rifiutato
+await wait(400);
+const moved = humans.filter((i) => { const p = at(b.snap!, i); return Math.hypot(p[0] - target[0], p[1] - target[1]) < 1; });
+console.log("spot: un umano ora è dove stava il bot", moved.length === 1, "· tempo", b.lastT.toFixed(1));
 const t0 = Date.now();
 while (Date.now() - t0 < 16000) {
   send(b, { t: "in", s: Math.sin(Date.now() / 700), b: 0 });

@@ -3,7 +3,7 @@
 // Con gli amici: stanza con codice di 4 lettere, l'host sceglie l'isola e dà il via.
 // Tutto in memoria, niente database. Gli id segreti (localStorage vg-player) non escono mai: agli altri va un pid.
 //   bun server/mare.ts   (PORT 8799; nginx /mare/ sul sito)
-import { Race, type Stream } from "../src/race";
+import { FALL, Race, type Stream } from "../src/race";
 import { MAPS, World, type MapId } from "../src/world";
 import { daily } from "../src/daily";
 
@@ -13,7 +13,7 @@ const PROTO = 1;
 const MAX_ROOMS = 10; // ~15 MB l'una: il container ha 256 MB
 const MAX_HUMANS = 16;
 const PUBLIC_WAIT = 20_000;
-const PRE = 11; // secondi fra il via della stanza e la partenza: intro e conto alla rovescia
+const PRE = 15; // secondi prima del via: caricamento, scelta del punto e caduta (gli ultimi FALL)
 const MAX_RACE = 330; // dopo, la gara si chiude comunque
 const TICK = 1 / 30;
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -303,6 +303,15 @@ function onMessage(ws: WS, raw: string | Buffer) {
       const s = typeof m.s === "number" && isFinite(m.s) ? Math.max(-1, Math.min(1, m.s)) : 0;
       p.steer = s;
       p.boost = m.b === 1;
+      return;
+    }
+    case "spot": {
+      // scelta del punto d'atterraggio: scambio col bot che sta lì (le persone non si spostano a vicenda)
+      const r = p.room;
+      if (!r?.race || r.pre <= FALL + 0.3 || p.sid < 0) return;
+      const o = Number.isInteger(m.id) ? r.race.streams[m.id] : undefined;
+      if (!o || o.player || o.id === p.sid) return;
+      r.race.swap(r.race.streams[p.sid], o);
       return;
     }
     case "leave":

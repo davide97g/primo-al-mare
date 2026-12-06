@@ -91,6 +91,7 @@ function hsl(h: number, s: number, l: number) {
   return (f(0) << 16) | (f(8) << 8) | f(4);
 }
 export const PLAYER_COLOR = 0x22e6d2;
+export const FALL = 3; // secondi di caduta dal cielo prima del via (il mio torrente; gli altri un filo prima o dopo)
 
 export class Race {
   streams: Stream[] = [];
@@ -166,6 +167,31 @@ export class Race {
   }
   private pKey(x: number, z: number) {
     return Math.floor((x + HALF) / 12) * 4096 + Math.floor((z + HALF) / 12);
+  }
+
+  // scelta del punto d'atterraggio (prima del via): a e b si scambiano il posto
+  swap(a: Stream, b: Stream) {
+    if (a === b || this.t > 0) return;
+    [a.x, b.x] = [b.x, a.x];
+    [a.z, b.z] = [b.z, a.z];
+    for (const s of [a, b]) {
+      const [gx, gz] = this.world.gradient(s.x, s.z);
+      s.a = Math.atan2(-gz, -gx);
+      s.y = this.world.surface(s.x, s.z);
+      this.resetTrail(s);
+    }
+  }
+  // il corpo ricomincia da dove sta adesso (dopo uno spostamento prima del via)
+  resetTrail(s: Stream) {
+    for (let k = 0; k < s.n; k++) {
+      const cx = Math.floor((s.pts[k * 4] + HALF) / HC);
+      const cz = Math.floor((s.pts[k * 4 + 1] + HALF) / HC);
+      const arr = cx >= 0 && cz >= 0 && cx < G && cz < G ? this.hash[cx + cz * G] : undefined;
+      if (arr) this.hash[cx + cz * G] = arr.filter((e) => Math.floor(e / 4096) !== s.id);
+    }
+    s.n = 0;
+    s.dist = 0;
+    this.record(s, true);
   }
 
   record(s: Stream, force = false) {

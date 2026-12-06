@@ -4,7 +4,7 @@ import { ambience, isMuted, music, setIntensity, sfx, toggleMute, unlock } from 
 import { Fx } from "./fx";
 import { Vegetation } from "./vegetation";
 import { Maps, relief } from "./map2d";
-import { EAT, RATIO, Race, Stream } from "./race";
+import { EAT, PLAYER_COLOR, RATIO, Race, Stream } from "./race";
 import { StreamView } from "./streams";
 import { FOG, buildScenery, type Scenery } from "./terrain";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -16,6 +16,7 @@ import { MAPS, World, type MapId } from "./world";
 import { Net, type Go, type RoomView } from "./net";
 import { GAME, board as fetchBoard, player as vgPlayer, setNick, shownName, submit } from "./scores";
 import { daily } from "./daily";
+import { Drop, FALL } from "./drop";
 
 const Q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -105,6 +106,7 @@ let view: StreamView;
 let maps: Maps;
 let veg: Vegetation;
 let fx: Fx;
+let drop: Drop;
 let timeScale = 1;
 let slowT = 0;
 let slowTo = 1;
@@ -132,8 +134,8 @@ const name = () => (($<HTMLInputElement>("name").value || "TU").trim().slice(0, 
 function build(go: Go | null = null) {
   online = go;
   if (scenery) {
-    scene.remove(scenery.group, view.group, veg.group, fx.group);
-    for (const g of [scenery.group, view.group, veg.group, fx.group]) disposeGroup(g);
+    scene.remove(scenery.group, view.group, veg.group, fx.group, drop.group);
+    for (const g of [scenery.group, view.group, veg.group, fx.group, drop.group]) disposeGroup(g);
   }
   world = go ? new World(go.map, go.seed) : new World(mapId, seed);
   today = daily();
@@ -145,13 +147,14 @@ function build(go: Go | null = null) {
   maps = new Maps(race, world);
   veg = new Vegetation(world, { lite, shadows: renderer.shadowMap.enabled });
   fx = new Fx(world);
-  if (Q.has("debug")) Object.assign(window, { pam: { world, race, camera, scene, scenery, view, fx, veg } });
+  if (Q.has("debug")) Object.assign(window, { pam: { world, race, camera, scene, scenery, view, fx, veg, get drop() { return drop; } } });
   scenery.fogMats.push(...fx.fogMats);
   fx.onFish = (x, z, big) => {
     const [pan, vol] = where(x, z);
     if (vol > 0.05) sfx.fish(pan, vol * (big ? 0.45 : 0.3));
   };
-  scene.add(scenery.group, view.group, veg.group, fx.group);
+  drop = new Drop(race);
+  scene.add(scenery.group, view.group, veg.group, fx.group, drop.group);
   veg.update(0, camera.position, true);
   timeScale = 1;
   slowT = 0;
@@ -181,6 +184,13 @@ function setState(s: St) {
   $("end").hidden = s !== "end";
   $("hud").hidden = s === "menu" || s === "end";
   $("count").hidden = s !== "count";
+  $("pick").hidden = s !== "intro";
+  $("spots").hidden = s !== "intro";
+  if (scenery) scenery.noClouds = s === "intro"; // dall'alto le nuvole coprirebbero i punti
+  if (drop && s !== "count" && s !== "play") {
+    drop.stop();
+    for (const x of race.streams) view.release(x.id);
+  }
   if (s !== "intro") caption("");
   if (s === "count") fresh = false;
   if (s === "menu") race.autopilot = true; // gara dimostrativa sotto al menu
@@ -449,14 +459,31 @@ $("mute").onclick = () => {
 };
 $("mute").textContent = isMuted() ? "♪ OFF" : "♪ ON";
 
-// ---------- intro ----------
+// ---------- partenza: si sceglie dove cadere, poi tutti piovono dal cielo ----------
+// "intro" = scelta del punto (tutti fermi in cielo, vista dall'alto); "count" = la caduta con il conto alla rovescia.
+const PICK = 10; // secondi per scegliere (offline; online decide il server)
 let introIds: number[] = [];
+const spots: HTMLDivElement[] = [];
 function startIntro() {
   setState("intro");
   focus = race.player.id;
-  introIds = race.streams.map((s) => s.id).sort(() => Math.random() - 0.5).slice(0, 26);
-  if (!introIds.includes(focus)) introIds.push(focus);
-  caption("Ogni torrente<br><em>è un giocatore</em>");
+  introIds = [];
+  for (const s of race.streams) view.hold.add(s.id);
+  drop.stop();
+  pickCam = null;
+  $("pick").hidden = false;
+  $("pickGo").hidden = !!online;
+  const box = $("spots");
+  box.hidden = false;
+  if (spots.length !== race.streams.length) {
+    box.innerHTML = "";
+    spots.length = 0;
+    for (let i = 0; i < race.streams.length; i++) {
+      const d = document.createElement("div");
+      box.appendChild(d);
+      spots.push(d);
+    }
+  }
   sfx.whooshIntro();
 }
 function skipIntro() {
@@ -466,6 +493,80 @@ let lastCount = -1;
 function startCount() {
   setState("count");
   lastCount = -1;
+  $("pick").hidden = true;
+  $("spots").hidden = true;
+  for (const s of race.streams) view.hold.add(s.id);
+  drop.start();
+  dropLocal = 0;
+  sfx.fall();
+}
+// tempo dall'inizio della caduta (online: dal tempo del server, che arriva a 0 al via)
+let dropLocal = 0;
+const dropT = () => (online ? net.latest + FALL : dropLocal);
+// tocco sull'isola: il punto libero più vicino (i posti delle persone vere non si rubano)
+function pickAt(cx: number, cy: number) {
+  const r = canvas.getBoundingClientRect();
+  const W = r.width;
+  const H = r.height;
+  const me = race.player;
+  let best: Stream | null = null;
+  let bd = 60;
+  for (const s of race.streams) {
+    if (s === me || (s.player && online)) continue;
+    pv.set(s.x, s.y, s.z).project(camera);
+    const d = Math.hypot(((pv.x + 1) / 2) * W - (cx - r.left), ((1 - pv.y) / 2) * H - (cy - r.top));
+    if (d < bd) {
+      bd = d;
+      best = s;
+    }
+  }
+  if (!best) return;
+  race.swap(me, best);
+  if (online) {
+    net.pinSwap(me.id, best.id);
+    net.send({ t: "spot", id: best.id });
+  }
+  fx.ring(me.x, me.y, me.z, 30, PLAYER_COLOR, 1.2);
+  sfx.ui();
+}
+function updateSpots() {
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  for (const s of race.streams) {
+    const el = spots[s.id];
+    if (!el) continue;
+    pv.set(s.x, s.y, s.z).project(camera);
+    const cls = s.id === race.meId ? "me" : s.player ? "human" : "";
+    if (el.className !== cls) {
+      el.className = cls;
+      el.textContent = cls ? (s.id === race.meId ? "TU" : s.name) : "";
+      el.style.setProperty("--c", "#" + s.color.toString(16).padStart(6, "0"));
+    }
+    el.style.transform = `translate(${((pv.x + 1) / 2) * W}px, ${((1 - pv.y) / 2) * H}px)`;
+  }
+}
+// inquadratura della scelta: dall'alto, tutti i punti di partenza dentro lo schermo
+let pickCam: { p: THREE.Vector3; l: THREE.Vector3 } | null = null;
+function pickView() {
+  if (pickCam) return pickCam;
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, y = 0;
+  for (const s of race.streams) {
+    x0 = Math.min(x0, s.x);
+    x1 = Math.max(x1, s.x);
+    z0 = Math.min(z0, s.z);
+    z1 = Math.max(z1, s.z);
+    y = Math.max(y, s.y);
+  }
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
+  const asp = camera.aspect;
+  const t = Math.tan(THREE.MathUtils.degToRad(30));
+  const rx = (x1 - x0) / 2 + 90;
+  const rz = (z1 - z0) / 2 + 90;
+  const d = Math.max(rz / t, rx / (t * asp)) * 1.12;
+  const tilt = 0.42; // un po' inclinata, si vedono i rilievi
+  pickCam = { p: new THREE.Vector3(cx, y + d * Math.cos(tilt), cz + d * Math.sin(tilt)), l: new THREE.Vector3(cx, y * 0.5, cz) };
+  return pickCam;
 }
 
 // ---------- didascalie e messaggi ----------
@@ -758,7 +859,7 @@ addEventListener("keydown", (e) => {
   unlock();
   const k = e.key.toLowerCase();
   if (st === "intro") {
-    skipIntro();
+    if (k === "enter" || k === " ") skipIntro();
     return;
   }
   if (k === "arrowleft" || k === "a") {
@@ -789,10 +890,14 @@ addEventListener("keyup", (e) => {
   if ((k === "arrowright" || k === "d") && steerKey > 0) steerKey = 0;
   if (k === " " || k === "shift" || k === "arrowup" || k === "w") boostKey = false;
 });
-canvas.addEventListener("pointerdown", () => {
+canvas.addEventListener("pointerdown", (e) => {
   unlock();
-  skipIntro();
+  if (st === "intro") pickAt(e.clientX, e.clientY);
 });
+$("pickGo").onclick = () => {
+  sfx.ui();
+  skipIntro();
+};
 let bigOn = false;
 function bigMap(on: boolean) {
   bigOn = on;
@@ -883,21 +988,40 @@ function updateCamera(dt: number) {
     return;
   }
   if (st === "intro") {
-    orbitA += dt * 0.06;
-    const t = stT;
-    const oP = tmpA.set(Math.cos(orbitA) * 1050, 560 - t * 25, Math.sin(orbitA) * 1050);
-    const oL = tmpB.set(0, 40, 0);
-    if (t < 3.4) {
-      camera.position.copy(oP);
-      camera.lookAt(oL);
-    } else {
-      camYaw = s.a;
-      chaseTarget(s, camPos, camLook, 1);
-      const k = ease(Math.min(1, (t - 3.4) / 2.8));
-      camera.position.lerpVectors(oP, camPos, k);
-      // la mira scende sulla testa del giocatore
-      const lk = new THREE.Vector3().lerpVectors(oL, camLook, Math.min(1, k * 1.3));
-      camera.lookAt(lk);
+    // scelta: si scivola sulla vista dall'alto
+    const v = pickView();
+    const k = Math.min(1, dt * 2.2);
+    camera.position.lerp(v.p, k);
+    lookS.lerp(v.l, k);
+    camera.lookAt(lookS);
+    camera.fov += (60 - camera.fov) * k;
+    camInit = true;
+    return;
+  }
+  if (st === "count") {
+    // caduta: la telecamera insegue la mia goccia e all'ultimo si mette dietro al torrente
+    const t = dropT();
+    const u = drop.pos(s.id, t, tmpA);
+    const bx = -Math.cos(s.a);
+    const bz = -Math.sin(s.a);
+    const cp = tmpB.set(tmpA.x + bx * 36, tmpA.y + 44, tmpA.z + bz * 36);
+    const lk = new THREE.Vector3(tmpA.x - bx * 14, tmpA.y - 22, tmpA.z - bz * 14);
+    camYaw = s.a;
+    chaseTarget(s, camPos, camLook, 1);
+    const end = ease(Math.max(0, Math.min(1, (u - 0.72) / 0.28)));
+    cp.lerp(camPos, end);
+    lk.lerp(camLook, end);
+    const k = Math.min(1, dt * (t < 0.7 ? 3 : 9));
+    camera.position.lerp(cp, k);
+    const g = world.surface(camera.position.x, camera.position.z) + (end > 0.6 ? 2.5 : 12); // a monte c'è il pendio: restagli sopra
+    if (camera.position.y < g) camera.position.y = g;
+    lookS.lerp(lk, k);
+    camera.lookAt(lookS);
+    camera.fov += (72 - 10 * end - camera.fov) * Math.min(1, dt * 3);
+    if (shake > 0) {
+      shake = Math.max(0, shake - dt * 2);
+      camera.position.x += (Math.random() - 0.5) * shake;
+      camera.position.y += (Math.random() - 0.5) * shake;
     }
     camInit = true;
     return;
@@ -983,12 +1107,13 @@ function updateLabels() {
   const H = canvas.clientHeight;
   let n = 0;
   let danger = false;
-  const showAll = st === "intro";
+  const showAll = false;
   const cand: [Stream, number][] = [];
   if (st !== "menu" && st !== "end") {
     for (const s of race.streams) {
       if (!s.alive) continue;
       if (showAll ? !introIds.includes(s.id) : s.id === focus) continue;
+      if (view.hold.has(s.id)) continue; // ancora in cielo
       const d = camera.position.distanceTo(pv.set(s.x, s.y, s.z));
       if (!showAll && d > 240) continue;
       cand.push([s, d]);
@@ -1120,11 +1245,34 @@ function frame(now: number) {
   }
   if (!online && net.room && st === "menu") lobbyInfo();
   if (st === "intro") {
-    if (stT > 3.4 && stT - dt <= 3.4) caption("L'obiettivo?<br><em>Primo al mare</em>");
-    if (online ? net.started && net.latest > -3.65 : stT > 6.6) startCount();
+    const left = online ? (net.started ? -net.latest - FALL : PICK) : PICK - stT;
+    $("pickBar").style.scale = `${Math.max(0, Math.min(1, left / PICK))} 1`;
+    updateSpots();
+    if (online ? net.started && net.latest > -FALL : stT > PICK) startCount();
+  }
+  if (drop.t >= 0 && !paused) dropLocal += dt;
+  const t = dropT();
+  if (drop.t >= 0 && (st === "count" || st === "play")) {
+    for (const id of drop.update(dt, t)) {
+      // schianto sull'isola
+      const s = race.streams[id];
+      view.release(id);
+      const mine = id === race.meId;
+      fx.ring(s.x, s.y, s.z, mine ? 26 : 14, s.color, 1.4);
+      fx.ring(s.x, s.y, s.z, mine ? 14 : 8, 0xffffff, 1.1, 0.12);
+      view.burst(s.x, s.y, s.z, s.color, mine ? 90 : 26, mine ? 16 : 11);
+      view.burst(s.x, s.y, s.z, 0xffffff, mine ? 60 : 14, mine ? 20 : 12);
+      const [pan, vol] = where(s.x, s.z);
+      if (mine) {
+        sfx.land(0, 0.9, true);
+        shake = 2.2;
+        flash("good");
+      } else if (vol > 0.05) sfx.land(pan, vol * 0.5);
+    }
+    if (drop.landed.every(Boolean)) drop.stop();
   }
   if (st === "count") {
-    const n = online ? (net.latest >= 0 ? 0 : Math.ceil(-net.latest)) : 3 - Math.floor(stT);
+    const n = t >= FALL ? 0 : Math.ceil(FALL - t);
     if (n !== lastCount) {
       lastCount = n;
       const el = $("count");
@@ -1134,8 +1282,11 @@ function frame(now: number) {
       el.classList.add("pop");
       sfx.beep(n <= 0);
     }
-    if (online ? net.latest > 0.45 : stT > 3.6) {
+    if (online ? net.latest >= 0 : t >= FALL) {
+      for (const s of race.streams) view.release(s.id);
       setState("play");
+      $("count").hidden = false; // il "VIA!" finisce la sua animazione
+      setTimeout(() => ($("count").hidden = st !== "count"), 700);
       caption("Scendi a valle.<br>In salita <em>evapori</em>", true, 3);
     }
   }
@@ -1246,7 +1397,8 @@ setTimeout(() => {
     scenery.wet.update(1, true);
   }
   if (Q.has("play") || Q.has("t")) {
-    setState(Q.has("t") ? "play" : "count");
+    if (Q.has("t")) setState("play");
+    else startCount();
     if (Q.has("t")) caption("");
   } else if (Q.has("intro")) startIntro();
   else {

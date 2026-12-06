@@ -241,9 +241,23 @@ export class StreamView {
     r.mat.uniforms.uHead.value = live ? s.dist + 2 : -100;
   }
 
+  // torrenti ancora in cielo (fase di caduta): niente nastro né testa finché non toccano terra
+  hold = new Set<number>();
+  release(id: number) {
+    if (!this.hold.delete(id)) return;
+    const r = this.ribbons[id];
+    r.mesh.visible = true;
+    r.head.visible = r.s.alive;
+  }
+
   update(dt: number, t: number, cam: THREE.Vector3) {
     for (const r of this.ribbons) {
       const s = r.s;
+      if (this.hold.has(s.id)) {
+        r.mesh.visible = false;
+        r.head.visible = false;
+        continue;
+      }
       const u = r.mat.uniforms;
       u.uTime.value = t;
       u.uHit.value = Math.min(1, s.hit * 2);

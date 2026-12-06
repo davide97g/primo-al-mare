@@ -253,6 +253,15 @@ export const sfx = {
   whooshIntro: () => play("whoosh", { vol: 0.9, rate: 0.55, jitter: 0 }),
   eagle: (pan = 0) => play("eagle_" + (Math.random() < 0.5 ? 0 : 1), { vol: 0.22, pan }),
   fish: (pan = 0, vol = 0.25) => play("splash_" + (Math.random() < 0.5 ? 0 : 1), { vol, rate: 1.3, pan }),
+  // un torrente caduto dal cielo si schianta sull'isola
+  land(pan = 0, vol = 0.5, big = false) {
+    play("splash_" + (Math.random() < 0.5 ? 0 : 1), { vol, rate: big ? 0.55 : 0.75, pan });
+    if (big) {
+      play("thump_0_k", { vol: 1, rate: 0.6, jitter: 0 });
+      play("whoosh", { vol: 0.5, rate: 1.4, jitter: 0 });
+    }
+  },
+  fall: () => play("whoosh", { vol: 0.8, rate: 0.45, jitter: 0 }),
   win() {
     [523, 659, 784, 1046, 1318, 1568].forEach((f, i) => tone(f, 0.6, 0.15, "triangle", i * 0.09, 0, musicBus));
     [262, 330, 392].forEach((f) => tone(f, 1.8, 0.08, "sawtooth", 0.55, 0, musicBus));

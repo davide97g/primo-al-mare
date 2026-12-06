@@ -50,6 +50,13 @@ export class Net {
   private sendT = 0;
   private lastIn = "";
   private pending: unknown[] = [];
+  // scelta del punto prima del via: i torrenti appena scambiati restano dove li ho messi finché il server non conferma
+  private pin = new Map<number, number>();
+  pinSwap(a: number, b: number) {
+    const until = performance.now() + 700;
+    this.pin.set(a, until);
+    this.pin.set(b, until);
+  }
 
   connect(nick: string) {
     if (this.ws && this.ws.readyState <= 1) return;
@@ -182,6 +189,7 @@ export class Net {
       const st = fb & 3;
       const ox = s.x;
       const oz = s.z;
+      if (T < 0 && (this.pin.get(id) ?? 0) > performance.now()) continue;
       if (s.state === "run" && id === race.meId) {
         // il mio torrente: niente ritardo di interpolazione, l'ultimo stato del server spinto avanti fino a "adesso"
         // con la sterzata che sto dando, poi una correzione morbida (così risponde subito e non scatta)
@@ -228,7 +236,12 @@ export class Net {
         if (fb & 16) s.hit = Math.max(s.hit, 0.3);
         s.hit = Math.max(0, s.hit - dt);
         s.player = !!(fb & 64);
-        race.record(s);
+        // prima del via qualcuno ha cambiato punto di partenza: il corpo riparte da lì
+        if (T < 0 && Math.hypot(s.x - ox, s.z - oz) > 8) {
+          const [gx, gz] = W.gradient(s.x, s.z);
+          s.a = Math.atan2(-gz, -gx);
+          race.resetTrail(s);
+        } else race.record(s);
       }
       if (st !== 0 && s.state === "run" && b.t <= T + 0.001) {
         s.state = st === 1 ? "sea" : "dead";

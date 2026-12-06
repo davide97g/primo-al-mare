@@ -118,6 +118,7 @@ export type Scenery = {
   wet: WetMask;
   fogMats: THREE.ShaderMaterial[];
   clouds: THREE.Group;
+  noClouds: boolean; // vista dall'alto per scegliere il punto: le nuvole sfumano via
   update(t: number, camPos: THREE.Vector3, dt: number): void;
   hidePuddle(k: number): void;
   syncLakes(): void;
@@ -528,7 +529,9 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
   }
   group.add(sun, sun.target);
 
-  return {
+  let cloudFade = 1;
+  const api: Scenery = {
+    noClouds: false,
     group,
     sun,
     wet,
@@ -541,7 +544,8 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
       sky.position.copy(cam);
       (grass.material as THREE.ShaderMaterial).uniforms.uCam.value.set(cam.x, cam.z);
       // le nuvole spariscono quando sei in basso
-      const fade = Math.min(1, Math.max(0, (cam.y - w.maxH - 20) / 160));
+      cloudFade += ((api.noClouds ? 0 : 1) - cloudFade) * Math.min(1, dt * 3);
+      const fade = Math.min(1, Math.max(0, (cam.y - w.maxH - 20) / 160)) * cloudFade;
       clouds.visible = fade > 0.01;
       for (const c of clouds.children as THREE.Sprite[]) {
         c.position.x += dt * 4;
@@ -551,6 +555,7 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
       wet.update(dt);
     },
   };
+  return api;
 }
 
 function buildGrass(hTex: THREE.Texture, lakeMask: THREE.Texture, wetTex: THREE.Texture, w: World, time: { value: number }, lite: boolean) {

@@ -17,6 +17,10 @@ Gioca: https://videogiochi.davideghiotto.it/primo-al-mare/
   grossi), classifica.
 - `src/terrain.ts`: terreno a colori per quota e pendenza, mare con bassi fondali e schiuma sulla riva, laghi che
   calano mentre li bevi, boschi e massi instanziati, cielo.
+- `src/drop.ts`: la partenza. Prima si sceglie dove cadere (vista dall'alto, si tocca un punto e si prende il posto del
+  bot che c'era; online lo decide il server, messaggio `spot`, e i posti delle persone non si rubano), poi tutti gli 80
+  torrenti piovono dal cielo insieme (gocce con la scia, 3 s, conto alla rovescia) e si schiantano sull'isola: lì parte
+  la gara.
 - `src/streams.ts`: un nastro d'acqua per torrente che scorre e si allarga, testa schiumosa, spruzzi.
 - `src/map2d.ts`: rilievo 2D, minimappa (direzione in alto) e mappa grande con tutti i corsi. Le miniature del menu
   (seme 1) sono già pronte in `public/maps/`: `bun tools/thumbs.ts 200` le rifà dopo aver toccato le forme.

@@ -36,8 +36,15 @@ await A.waitForTimeout(300);
 console.log("A vede:", await A.textContent("#lobPlayers"));
 await A.click("#lobStart");
 await A.waitForTimeout(5000);
-await A.screenshot({ path: `${root}shots/on-intro.png` });
-await A.waitForTimeout(9000);
+await A.screenshot({ path: `${root}shots/on-pick.png` });
+// B sceglie un altro punto toccando l'isola: A lo vede spostarsi
+const vb = B.viewportSize()!;
+await B.mouse.click(vb.width * 0.3, vb.height * 0.6);
+await A.waitForTimeout(1500);
+await A.screenshot({ path: `${root}shots/on-pick2.png` });
+await A.waitForTimeout(6200);
+await A.screenshot({ path: `${root}shots/on-fall.png` });
+await A.waitForTimeout(4500);
 await A.screenshot({ path: `${root}shots/on-race-a.png` });
 await B.screenshot({ path: `${root}shots/on-race-b.png` });
 await A.keyboard.down("ArrowLeft");
