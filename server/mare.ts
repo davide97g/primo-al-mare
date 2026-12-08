@@ -1,17 +1,16 @@
 // Primo al Mare online: la gara gira qui (autorevole), i giocatori mandano solo sterzo e ondata.
-// Partita veloce: una stanza pubblica si riempie per 20 s (o fino a 16 persone), poi i bot prendono i posti liberi.
+// Partita veloce: una stanza pubblica si riempie per 20 s (o fino a 10 persone), poi i bot prendono i posti liberi.
 // Con gli amici: stanza con codice di 4 lettere, l'host sceglie l'isola e dà il via.
 // Tutto in memoria, niente database. Gli id segreti (localStorage vg-player) non escono mai: agli altri va un pid.
 //   bun server/mare.ts   (PORT 8799; nginx /mare/ sul sito)
 import { FALL, Race, type Stream } from "../src/race";
-import { MAPS, World, type MapId } from "../src/world";
+import { MAPS, RACERS, World, type MapId } from "../src/world";
 import { daily } from "../src/daily";
 
 const PORT = Number(process.env.PORT || 8799);
 const HOST = process.env.HOST || "127.0.0.1";
-const PROTO = 1;
+const PROTO = 2;
 const MAX_ROOMS = 10; // ~15 MB l'una: il container ha 256 MB
-const MAX_HUMANS = 16;
 const PUBLIC_WAIT = 20_000;
 const PRE = 15; // secondi prima del via: caricamento, scelta del punto e caduta (gli ultimi FALL)
 const MAX_RACE = 330; // dopo, la gara si chiude comunque
@@ -80,7 +79,7 @@ function view(r: Room) {
     seed: r.seed,
     phase: r.phase,
     startIn: r.pub ? Math.max(0, r.startAt - Date.now()) : null,
-    max: MAX_HUMANS,
+    max: RACERS,
     players: r.players.map((p) => ({ pid: p.pid, nick: p.nick })),
   };
 }
@@ -103,7 +102,7 @@ function enter(p: P, r: Room) {
   r.players.push(p);
   if (!r.host) r.host = p.pid;
   announce(r);
-  if (r.pub && r.players.length >= MAX_HUMANS) go(r);
+  if (r.pub && r.players.length >= RACERS) go(r);
 }
 function leave(p: P) {
   const r = p.room;
@@ -265,7 +264,7 @@ function onMessage(ws: WS, raw: string | Buffer) {
     case "quick": {
       // la partita veloce si gioca sempre sull'isola del giorno (quella della classifica)
       const d = daily();
-      let r = [...rooms.values()].find((x) => x.pub && x.phase === "lobby" && x.players.length < MAX_HUMANS && x.map === d.map && x.seed === d.seed);
+      let r = [...rooms.values()].find((x) => x.pub && x.phase === "lobby" && x.players.length < RACERS && x.map === d.map && x.seed === d.seed);
       if (!r) {
         r = makeRoom(true, d.map, d.seed) ?? undefined;
         if (!r) return send(ws, { t: "err", msg: "Server pieno, riprova fra poco" });
@@ -283,7 +282,7 @@ function onMessage(ws: WS, raw: string | Buffer) {
       const r = typeof m.code === "string" ? rooms.get(m.code.toUpperCase()) : undefined;
       if (!r || r.pub) return send(ws, { t: "err", msg: "Stanza non trovata" });
       if (r.phase !== "lobby") return send(ws, { t: "err", msg: "La gara è già partita" });
-      if (r.players.length >= MAX_HUMANS) return send(ws, { t: "err", msg: "Stanza piena" });
+      if (r.players.length >= RACERS) return send(ws, { t: "err", msg: "Stanza piena" });
       return enter(p, r);
     }
     case "map": {

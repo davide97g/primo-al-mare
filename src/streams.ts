@@ -1,7 +1,7 @@
 // I torrenti in 3D: un nastro d'acqua per ogni corso (si allarga mentre cresce, schiuma bianca dove scende ripido,
 // riflessi del cielo e del sole, bordo del colore del giocatore), la testa che ribolle e gli spruzzi.
 import * as THREE from "three";
-import { MAXP, Race, Stream } from "./race";
+import { ACTIVE_TRAIL, MAXP, Race, Stream } from "./race";
 import { FOG_GLSL, GLSL_NOISE, OUT_GLSL, SUN_DIR, fogUniforms } from "./terrain";
 import { World } from "./world";
 
@@ -57,7 +57,7 @@ void main(){
   float rapids = smoothstep(0.08, 0.55, steep);
   float churn = smoothstep(0.45 - rapids * 0.35, 0.8, fbm3(vec2(along * 0.6 - t * 2.6, side * 5.0)) + rapids * 0.25);
   float edge = smoothstep(0.66, 0.95, rag + n * 0.12);
-  float headFoam = (1.0 - smoothstep(0.0, 10.0, uHead - along)) * smoothstep(0.3, 0.75, n + 0.3);
+  float headFoam = step(0.0, uHead) * (1.0 - smoothstep(${ACTIVE_TRAIL - 2}.0, ${ACTIVE_TRAIL}.0, uHead - along)) * smoothstep(0.3, 0.75, n + 0.3);
   float foam = clamp(streak * 0.3 + churn * (0.12 + rapids * 0.8) + edge * 0.7 + headFoam * 0.9, 0.0, 1.0);
   col = mix(col, vec3(0.95, 0.99, 1.0), foam);
   // bordo del colore del giocatore, per riconoscerlo da lontano
@@ -238,7 +238,7 @@ export class StreamView {
     pa.needsUpdate = true;
     ua.needsUpdate = true;
     g.setDrawRange(0, Math.max(0, total - 1) * 6);
-    r.mat.uniforms.uHead.value = live ? s.dist + 2 : -100;
+    r.mat.uniforms.uHead.value = live ? s.dist : -100;
   }
 
   // torrenti ancora in cielo (fase di caduta): niente nastro né testa finché non toccano terra

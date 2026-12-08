@@ -5,7 +5,7 @@ import type { Ev, Race } from "./race";
 import type { MapId } from "./world";
 import { player } from "./scores";
 
-const PROTO = 1;
+const PROTO = 2;
 const DELAY = 0.12; // secondi di ritardo per avere sempre due stati fra cui interpolare
 
 export type RoomView = {

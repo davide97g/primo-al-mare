@@ -57,6 +57,7 @@ export const MAPS: { id: MapId; name: string; desc: string; look: Look }[] = [
 ];
 export const look = (id: MapId) => MAPS.find((m) => m.id === id)?.look ?? L0;
 
+export const RACERS = 10;
 export const SIZE = 2400;
 export const N = 449;
 export const CELL = SIZE / (N - 1);
@@ -94,7 +95,7 @@ export class World {
     this.genLakes();
     this.genCost();
     this.genPuddles();
-    this.genSpawns(80);
+    this.genSpawns(RACERS);
   }
 
   // ---------- generazione ----------

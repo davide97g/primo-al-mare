@@ -1,4 +1,4 @@
-// La caduta: tutti gli 80 torrenti piovono dal cielo insieme, ognuno sul punto scelto, e si schiantano sull'isola.
+// La caduta: tutti i 10 torrenti piovono dal cielo insieme, ognuno sul punto scelto, e si schiantano sull'isola.
 // Una goccia allungata con una scia d'acqua che scorre; all'impatto il torrente comincia a scendere a valle.
 import * as THREE from "three";
 import { FALL, type Race } from "./race";

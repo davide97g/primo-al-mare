@@ -1,4 +1,4 @@
-// La gara: 80 torrenti che scendono verso il mare. Fisica, bot, scontri, classifica.
+// La gara: 10 torrenti che scendono verso il mare. Fisica, bot, scontri, classifica.
 // Logica pura (niente three): la usano il gioco e `bun run sim`.
 import { clamp, rng } from "./noise";
 import { HALF, KM_PER_UNIT, SIZE, World } from "./world";
@@ -7,6 +7,7 @@ export const MAXP = 2000; // punti del corso di un torrente (uno ogni STEP)
 const STEP = 1.5;
 const HC = 6; // cella della griglia degli scontri
 const G = Math.ceil(SIZE / HC);
+export const ACTIVE_TRAIL = 12; // tratto vicino alla testa in cui ci si scontra
 export const RATIO = 1.4; // quanto più grosso per tagliare l'altro
 export const EAT = 0.34; // sotto questa proporzione vieni assorbito
 
@@ -38,7 +39,7 @@ export class Stream {
   y = 0;
   a = 0; // direzione
   v = 6;
-  m = 0.25; // acqua (1 = un milione di litri)
+  m = 0.32; // acqua (1 = un milione di litri)
   w = 2;
   state: "run" | "sea" | "dead" = "run";
   cause: Cause | null = null;
@@ -230,6 +231,7 @@ export class Race {
           if (!o.alive) continue;
           const idx = e & 4095;
           const p = idx * 4;
+          if (o.dist - o.pts[p + 3] > ACTIVE_TRAIL) continue;
           if (fn(o, idx, o.pts[p], o.pts[p + 1], o.pts[p + 2])) return;
         }
       }
@@ -275,10 +277,13 @@ export class Race {
         s.z *= (HALF * 0.98) / rr;
       }
       // evaporazione: in salita e con l'ondata costa di più
-      s.stats.up += dt * Math.max(0, along) * 0.005;
-      s.stats.boost += s.boost ? dt * 0.055 : 0;
-      s.stats.base += dt * (0.0018 + 0.001 * s.m);
-      s.m -= dt * (0.0018 + 0.001 * s.m + Math.max(0, along) * 0.005 + (s.boost ? 0.055 : 0));
+      const uphill = dt * Math.max(0, along) * 0.003;
+      const surge = s.boost ? dt * 0.028 : 0;
+      const base = dt * (0.0012 + 0.0007 * s.m);
+      s.stats.up += uphill;
+      s.stats.boost += surge;
+      s.stats.base += base;
+      s.m -= uphill + surge + base;
       if (s.boost && s.m < 0.12) s.boost = false;
       // laghi
       const lk = W.lakeAt(s.x, s.z);
@@ -327,7 +332,7 @@ export class Race {
         this.events.push({ t: "arrive", a: s.id, place: s.place });
       }
     }
-    if (this.t > 3) this.collide();
+    if (this.t >= 10) this.collide();
     this.rankT -= dt;
     if (this.rankT <= 0) {
       this.rankT = 0.25;
@@ -359,7 +364,7 @@ export class Race {
         const d2 = dx * dx + dz * dz;
         if (d2 > R * R) return;
         const ratio = s.m / o.m;
-        if (ratio < EAT && this.t > 12) {
+        if (ratio < EAT && this.t > 20) {
           o.m += s.m * 0.6;
           o.stats.absorbed++;
           o.hit = 0.4;

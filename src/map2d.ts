@@ -143,7 +143,34 @@ export class Maps {
       }
     }
     ctx.restore();
-    // il mare più vicino, una freccia sul bordo
+    if (!this.race.streams[focus]?.alive) return;
+    // Indica il tratto di percorso meno costoso, anche nelle conche chiuse.
+    let best = Infinity;
+    let heading = ang;
+    for (let i = 0; i < 32; i++) {
+      const a = i * Math.PI / 16;
+      const cost = this.world.costAt(cx + 18 * Math.cos(a), cz + 18 * Math.sin(a));
+      if (cost < best) {
+        best = cost;
+        heading = a;
+      }
+    }
+    ctx.save();
+    ctx.translate(W / 2, W / 2);
+    ctx.rotate(heading - ang);
+    ctx.translate(0, -W * 0.41);
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(8, 7);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-8, 7);
+    ctx.closePath();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#123949";
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ctx.restore();
   }
 
   drawBig(cv: HTMLCanvasElement, focus: number) {

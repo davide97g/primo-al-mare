@@ -396,7 +396,7 @@ net.onRoom = (r: RoomView) => {
   const me = r.you;
   $("lobPlayers").innerHTML =
     r.players.map((p) => `<i class="${p.pid === me ? "me" : ""}">${esc(p.nick || "anonimo")}${p.pid === r.host && !r.pub ? " ★" : ""}</i>`).join("") +
-    `<i class="bot">+ ${80 - r.players.length} bot</i>`;
+    `<i class="bot">+ ${r.max - r.players.length} bot</i>`;
   if (r.players.length > lastPlayers && lastPlayers > 0) sfx.rank(true);
   lastPlayers = r.players.length;
   $("lobStart").hidden = r.pub ? r.players.length > 1 : r.host !== me;
@@ -1289,7 +1289,7 @@ function frame(now: number) {
       setState("play");
       $("count").hidden = false; // il "VIA!" finisce la sua animazione
       setTimeout(() => ($("count").hidden = st !== "count"), 700);
-      caption("Scendi a valle.<br>In salita <em>evapori</em>", true, 3);
+      caption("Segui la freccia per il mare.<br>I laghi ti fanno <em>crescere</em>", true, 3);
     }
   }
   const running = (st === "play" || st === "end" || st === "watch" || st === "menu") && !paused;
@@ -1352,7 +1352,7 @@ function frame(now: number) {
   const alt = camera.position.y - world.surface(camera.position.x, camera.position.z);
   const kmSea = race.km(F);
   ambience({ speed: F.alive ? F.v : 0, width: F.w, on: F.alive && !paused && st !== "intro", altitude: alt, sea: Math.max(0, 1 - kmSea / 1.5), drinking: F.drinking > 0, boost: F.boost, menu: st === "menu" });
-  setIntensity(st === "play" && P.alive ? (P.rank <= 10 ? 0.35 : 0.2) + (P.boost ? 0.3 : 0) + (race.km(P) < 3 ? 0.3 : 0) + (P.rank <= 3 ? 0.2 : 0) : st === "count" ? 0.3 : 0.1);
+  setIntensity(st === "play" && P.alive ? (P.rank <= 5 ? 0.35 : 0.2) + (P.boost ? 0.3 : 0) + (race.km(P) < 3 ? 0.3 : 0) + (P.rank <= 3 ? 0.2 : 0) : st === "count" ? 0.3 : 0.1);
   updateCamera(dt);
   view.update(sdt, clock, camera.position);
   scenery.update(clock, camera.position, sdt);

@@ -16,7 +16,7 @@ function client(nick: string): Promise<C> {
       } else c.msgs.push(JSON.parse(e.data as string));
     };
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: "hello", proto: 1, id: uuid(), nick }));
+      ws.send(JSON.stringify({ t: "hello", proto: 2, id: uuid(), nick }));
       res(c);
     };
   });
@@ -44,6 +44,7 @@ console.log("go:", go.map, go.seed, "nomi", go.names.join(","), "B è", go.you, 
 // scelta del punto: B si mette al posto di un bot (prima del via)
 const at = (dv: DataView, i: number) => [dv.getInt16(5 + i * 9, true) / 10, dv.getInt16(5 + i * 9 + 2, true) / 10];
 const n = (b.snap!.byteLength - 5) / 9;
+if (n !== 10 || last(a, "room").max !== 10) throw new Error("Capienza inattesa");
 const humans = [...Array(n).keys()].filter((i) => b.snap!.getUint8(5 + i * 9 + 8) & 64);
 const bot = [...Array(n).keys()].find((i) => !humans.includes(i))!;
 const target = at(b.snap!, bot);
