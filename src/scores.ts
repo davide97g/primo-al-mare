@@ -12,10 +12,24 @@ const KEY = "vg-player";
 
 export type Player = { id: string; nick: string | null };
 export type Row = { rank: number; tag: string; name: string | null; score: number; floor: number; me?: boolean };
-export type Board = { rows: Row[]; total: number; me: { tag: string; name: string | null; score: number; rank: number | null } | null };
+export type Board = {
+  rows: Row[];
+  total: number;
+  me: { tag: string; name: string | null; score: number; rank: number | null } | null;
+  next?: { tag: string; name: string | null; score: number; rank: number } | null;
+};
 
 // Nome mostrato: il nick, altrimenti "anonimo #TAG".
 export const shownName = (r: { tag: string; name: string | null }) => r.name || `anonimo #${r.tag}`;
+
+// Formatta un tempo in centesimi di secondo (es. 3428 -> "34.28 s", 6412 -> "1:04.12").
+export function fmtTime(centis: number): string {
+  const s = Math.max(0, centis) / 100;
+  if (s < 60) return `${s.toFixed(2)} s`;
+  const m = Math.floor(s / 60);
+  const rem = (s - m * 60).toFixed(2).padStart(5, "0");
+  return `${m}:${rem}`;
+}
 
 function uuid(): string {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -64,18 +78,19 @@ export function setNick(nick: string) {
   }).catch(() => {});
 }
 
-// Classifica di Primo al Mare: i litri che porti al mare (chi non ci arriva non segna). Vince il più alto.
+// Classifica di Primo al Mare: tempo d'arrivo al mare in centesimi di secondo (chi non ci arriva non segna). Vince il più basso.
 export const GAME = "primo-al-mare";
 
-// Manda il punteggio; se la rete manca tiene il migliore in sospeso e riprova alla prossima.
+// Manda il tempo (centesimi); se la rete manca tiene il migliore (più basso) in sospeso e riprova alla prossima.
 // game: GAME (classifica di sempre) o la classifica del giorno (GAME-AAAAMMGG).
 export async function submit(score: number, game = GAME): Promise<{ rank: number | null; record: boolean } | null> {
   const p = player();
-  const key = `vg-pending-${game}`;
+  const key = `vg-pending-t-${game}`;
   let send = Math.round(score);
+  if (send <= 0) return null;
   try {
     const old = Number(localStorage.getItem(key) || 0);
-    if (old > send) send = old;
+    if (old > 0 && old < send) send = old;
   } catch {
     /* niente */
   }

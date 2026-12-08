@@ -38,9 +38,38 @@
       #rank.top3 { color: var(--sun); }
       #rank small { font-size: 0.42em; color: #fff; }
       #km, #lit, #alive { font-size: clamp(13px, 2.4vmin, 17px); font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-      #ghostTime { margin: 4px 0 0 auto; max-width: min(42vw, 230px); font-size: 12px; color: #e6fff6; text-shadow: 0 1px 3px #0b1d2a; }
+      #ghostTime { margin: 4px 0 0 auto; max-width: min(46vw, 250px); font-size: 12px; color: #e6fff6; text-shadow: 0 1px 3px #0b1d2a; line-height: 1.35; }
+      #ghostTime .ahead { color: #5dffb0; font-weight: 900; }
+      #ghostTime .behind { color: #ff8c9a; font-weight: 900; }
+      #surgeTag { display: inline-block; margin-top: 4px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; background: rgba(34, 230, 210, 0.25); border: 1.5px solid #22e6d2; color: #e8fffb; text-shadow: 0 1px 2px #0b1d2a; }
+      #surgeTag.casc { background: rgba(255, 210, 31, 0.28); border-color: var(--sun); color: #fff7d6; }
+      #surgeTag:empty { display: none; }
+      #sprint { position: absolute; left: 50%; top: var(--sy); transform: translateX(-50%); padding: 7px 16px; border-radius: 999px; background: rgba(11, 29, 42, 0.85); border: 2px solid var(--sun); color: #fff; font: 900 13px Rubik, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; box-shadow: 0 0 22px rgba(255, 210, 31, 0.35); white-space: nowrap; }
+      #sprint em { font-style: normal; color: var(--sun); }
+      #sprint.lead { border-color: #22e6d2; box-shadow: 0 0 22px rgba(34, 230, 210, 0.35); }
+      #sprint.lead em { color: #22e6d2; }
+      #split { position: absolute; left: 50%; top: calc(var(--sy) + 46px); transform: translateX(-50%); padding: 8px 18px; border-radius: 14px; font: 900 20px Rubik, sans-serif; letter-spacing: 0.03em; color: #0b1d2a; pointer-events: none; opacity: 0; transition: opacity 0.25s, transform 0.25s; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+      #split.on { opacity: 1; transform: translateX(-50%) scale(1.04); }
+      #split.ahead { background: #4dffaa; }
+      #split.behind { background: #ff7b8a; color: #fff; }
+      #split small { display: block; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.82; }
+      #km.hot b { color: var(--sun); }
       #replayResult { margin: 0; font-size: 14px; font-weight: 800; color: #aaffe1; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
       #replayResult:empty { display: none; }
+      #endMedal { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; font-size: 15px; font-weight: 800; padding: 6px 14px; border-radius: 999px; background: rgba(255, 210, 31, 0.16); border: 1.5px solid rgba(255, 210, 31, 0.55); color: #fff; }
+      #endMedal:empty { display: none; }
+      #endMedal small { font-size: 12px; opacity: 0.85; font-weight: 700; }
+      #challengeBanner { width: 100%; max-width: 560px; padding: 10px 14px; border-radius: 16px; background: linear-gradient(90deg, rgba(255, 95, 162, 0.28), rgba(11, 29, 42, 0.82)); border: 2px solid #ff5fa2; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; font-size: 13px; font-weight: 700; }
+      #challengeBanner b { color: #ffd21f; font-weight: 900; }
+      #challengeBanner button { border: 0; background: rgba(255, 255, 255, 0.15); color: #fff; border-radius: 8px; padding: 4px 9px; font: 800 12px Rubik, sans-serif; cursor: pointer; }
+      .medals-row { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; font-weight: 800; color: rgba(255, 255, 255, 0.9); margin-top: 2px; }
+      .medals-row span { background: rgba(0, 0, 0, 0.28); padding: 2px 7px; border-radius: 999px; }
+      #cardRow { display: flex; gap: 14px; align-items: center; justify-content: center; flex-wrap: wrap; width: 100%; }
+      #cardPreview { width: 116px; height: 145px; border-radius: 12px; border: 2px solid rgba(34, 230, 210, 0.55); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: block; cursor: pointer; }
+      .share-col { display: grid; gap: 8px; justify-items: stretch; min-width: 190px; }
+      .share-col .btn { font-size: 13px; padding: 9px 14px; }
+      .btn.pink { background: #ff5fa2; color: #fff; box-shadow: 0 5px 0 #a5245c; }
+      .btn.pink:active { box-shadow: 0 2px 0 #a5245c; }
       .ghost-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; cursor: pointer; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65); }
       .ghost-opt input { width: 16px; height: 16px; accent-color: var(--sun); cursor: pointer; }
       #km b, #lit b { font-size: 1.25em; font-weight: 900; }
@@ -129,7 +158,7 @@
       #end .grid { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 22px; font-weight: 700; font-size: 13px; }
       #end .grid b { display: block; font-size: 22px; font-weight: 900; }
       .online-row { margin-top: -4px; }
-      @media (max-height: 820px) { .map.day canvas { aspect-ratio: 1.5; object-fit: cover; } #menu h1 { font-size: clamp(40px, 9vmin, 72px); } .card { gap: 12px; } }
+      @media (max-height: 840px) { .map.day canvas { aspect-ratio: 1.5; object-fit: cover; } #menu h1 { font-size: clamp(36px, 7.6vmin, 62px); } .card { gap: 9px; } .how { font-size: 11.5px; } }
       body.cover :is(#hud, #caption, #toasts, #labels, #pad, #feed, #warn, #count, .bar) { display: none !important; }
       .screen { place-items: safe center; }
       #menu:has(#lobby:not([hidden])) .how, #menu:has(#lobby:not([hidden])) .sub { display: none; }
@@ -242,6 +271,8 @@
     <div id="labels"></div>
     <div id="hud" hidden>
       <div id="feed"></div>
+      <div id="sprint" hidden></div>
+      <div id="split"></div>
       <button id="mute">♪ ON</button>
       <div id="stats">
         <div id="rank">#10<small>/10</small></div>
@@ -249,9 +280,10 @@
         <div id="lit"><svg viewBox="0 0 10 14"><path d="M5 0C5 0 0 6.5 0 9.2A5 5 0 0 0 10 9.2C10 6.5 5 0 5 0Z" /></svg> <b>0</b> L</div>
         <div id="alive">10 TORRENTI IN GARA</div>
         <div id="ghostTime"></div>
+        <div id="surgeTag"></div>
       </div>
       <div id="mini"><canvas width="256" height="256"></canvas></div>
-      <div id="boost"><div class="bar"><i></i></div><span><kbd>SPAZIO</kbd> ONDATA · <kbd>M</kbd> MAPPA</span></div>
+      <div id="boost"><div class="bar"><i></i></div><span><kbd>SPAZIO</kbd> ONDATA · <kbd>M</kbd> MAPPA · <kbd>R</kbd> RIPARTI</span></div>
       <div id="caption" class="cap off"></div>
       <div id="count" class="cap" hidden></div>
       <div id="toasts" class="cap"></div>
@@ -272,14 +304,15 @@
     <div id="menu" class="screen" hidden>
       <div class="card">
         <h1>Primo<br /><em>al Mare</em></h1>
-        <p class="sub">Battle royale di torrenti. <b>Ogni corso d'acqua è un giocatore</b>: scendi dai monti, bevi i laghi per crescere, taglia fuori chi è più piccolo e arriva per primo al mare.</p>
+        <p class="sub">Battle royale di torrenti. <b>Ogni corso d'acqua è un giocatore</b>: scendi dai monti, prendi la scia e i laghi per accelerare, usa l'ondata nei duelli e arriva al mare nel minor tempo.</p>
+        <div id="challengeBanner" hidden><span id="challengeText"></span><button id="clearChallenge" type="button">✕</button></div>
         <div id="maps"></div>
         <div class="row">
           <input id="name" maxlength="14" placeholder="Il tuo nome" />
           <button class="btn ghost" id="reroll" title="Un'altra isola con la stessa forma">🎲 Nuova isola</button>
           <button class="btn" id="play">Gioca</button>
         </div>
-        <label class="ghost-opt"><input id="ghostMode" type="checkbox" checked /> Sfida i fantasmi dalla tua stessa sorgente</label>
+        <label class="ghost-opt"><input id="ghostMode" type="checkbox" checked /> Sfida i fantasmi (Sorgente del Giorno)</label>
         <div class="row online-row">
           <button class="btn net" id="quick">🌊 Online</button>
           <button class="btn ghost" id="create">Stanza con amici</button>
@@ -296,8 +329,8 @@
           </div>
         </div>
         <div class="how">
-          <b>Comandi</b>: <kbd>←</kbd> <kbd>→</kbd> o <kbd>A</kbd> <kbd>D</kbd> sterzi, <kbd>SPAZIO</kbd> ondata (corri di più ma evapori), <kbd>M</kbd> mappa, <kbd>P</kbd> pausa. Sul telefono: cursore e tasto nella barra in basso.<br />
-          Segui la freccia sulla minimappa per il mare o devia verso un lago per crescere. Hai 10 secondi per scegliere la rotta prima degli scontri. Puoi attraversare le scie dietro la schiuma. Vicino alla testa, il torrente più grosso ruba acqua e può assorbire il più piccolo.
+          <b>Comandi</b>: <kbd>←</kbd> <kbd>→</kbd> o <kbd>A</kbd> <kbd>D</kbd> sterzi, <kbd>SPAZIO</kbd> ondata (accelera e spinge i rivali), <kbd>R</kbd> riparti al volo, <kbd>M</kbd> mappa, <kbd>P</kbd> pausa.<br />
+          Scivolare nella scia altrui dà <b>+20% velocità</b>. Tuffati sulle cascate per prendere slancio e punta alle 4 medaglie dell'Isola del Giorno.
         </div>
       </div>
     </div>
@@ -306,15 +339,24 @@
       <div class="card">
         <h2 id="endRank">#1</h2>
         <div class="why cap" id="endWhy"></div>
+        <div id="endMedal"></div>
         <div class="grid" id="endStats"></div>
         <div id="podium"></div>
         <div id="board"></div>
         <p id="replayResult"></p>
-        <button id="publishReplay" class="btn ghost" hidden>Pubblica replay</button>
+        <div id="cardRow">
+          <canvas id="cardPreview" width="232" height="290" title="Clicca per scaricare la cartolina"></canvas>
+          <div class="share-col">
+            <button id="shareChallenge" class="btn pink" hidden>⚔️ Sfida un amico</button>
+            <button id="dlCard" class="btn ghost">📸 Scarica cartolina</button>
+            <button id="copyText" class="btn ghost">📋 Copia riepilogo</button>
+            <button id="publishReplay" class="btn ghost" hidden>Pubblica replay</button>
+          </div>
+        </div>
         <div class="row">
           <button class="btn ghost" id="watch">Guarda la gara</button>
           <button class="btn ghost" id="toMenu">Cambia mappa</button>
-          <button class="btn" id="again">Rigioca</button>
+          <button class="btn" id="again">Rigioca (R)</button>
         </div>
       </div>
     </div>

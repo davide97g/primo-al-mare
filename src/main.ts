@@ -14,10 +14,12 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { MAPS, World, type MapId } from "./world";
 import { Net, type Go, type RoomView } from "./net";
-import { GAME, board as fetchBoard, player as vgPlayer, setNick, shownName, submit } from "./scores";
+import { GAME, board as fetchBoard, fmtTime, player as vgPlayer, setNick, shownName, submit } from "./scores";
 import { daily } from "./daily";
 import { Drop, FALL } from "./drop";
-import { RiverGhosts } from "./ghosts";
+import { RiverGhosts, duration as ghostDuration, fetchChallenge, type ChallengeGhost } from "./ghosts";
+import { computeMedals, dailySpot, medalFor, medalLabel, medalShort, nextMedal, placePlayerAtSpot, type Medals } from "./medals";
+import { buildShareText, renderPostcard, type PostcardData } from "./card";
 
 const Q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -101,6 +103,13 @@ let seed = Number(Q.get("seed") ?? (Q.has("map") ? (localStorage.getItem("pam-se
 let dailyRun: string | null = null; // la gara in corso è sull'isola del giorno: chiave AAAAMMGG
 const isToday = (m: MapId, s: number) => m === today.map && s === today.seed;
 let ghosts: RiverGhosts | null = null;
+let activeChallenge: ChallengeGhost | null = null;
+let curMedals: Medals | null = null;
+let worldLakesSnap: { left: number; cur: number }[] = [];
+let baseFogMats = 0;
+let lastCardCanvas: HTMLCanvasElement | null = null;
+let lastCardData: PostcardData | null = null;
+let splitT = 0;
 let world: World;
 let race: Race;
 let scenery: Scenery;
@@ -142,11 +151,31 @@ function build(go: Go | null = null) {
     for (const g of [scenery.group, view.group, veg.group, fx.group, drop.group]) disposeGroup(g);
   }
   world = go ? new World(go.map, go.seed) : new World(mapId, seed);
+  worldLakesSnap = world.lakes.map((l) => ({ left: l.left, cur: l.cur }));
   today = daily();
   dailyRun = isToday(world.map, world.seed) ? today.key : null;
   race = go ? new Race(world, go.names, go.raceSeed, go.you) : new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
   race.autopilot = Q.has("bot");
+  if (!go) {
+    const fixedSpot =
+      activeChallenge && activeChallenge.replay.map === world.map && activeChallenge.replay.seed === world.seed
+        ? activeChallenge.replay.spot
+        : dailyRun
+          ? dailySpot(world)
+          : null;
+    if (fixedSpot !== null) placePlayerAtSpot(race, fixedSpot);
+  }
+  const curSpot = (() => {
+    let idx = 0, best = Infinity;
+    world.spawns.forEach((s, i) => {
+      const d = Math.hypot(s.x - race.player.x, s.z - race.player.z);
+      if (d < best) { best = d; idx = i; }
+    });
+    return idx;
+  })();
+  curMedals = computeMedals(world, dailyRun ? dailySpot(world) : curSpot);
   scenery = buildScenery(world, race, { shadows: renderer.shadowMap.enabled, lite });
+  baseFogMats = scenery.fogMats.length;
   view = new StreamView(race, world, scenery.fogMats);
   maps = new Maps(race, world);
   veg = new Vegetation(world, { lite, shadows: renderer.shadowMap.enabled });
@@ -183,8 +212,9 @@ function disposeGroup(g: THREE.Object3D) {
 
 function setState(s: St) {
   if (s === "play" && !ghosts && !race.autopilot && !Q.has("bot") && !Q.has("t")) {
-    ghosts = new RiverGhosts(race, $<HTMLInputElement>("ghostMode").checked);
+    ghosts = new RiverGhosts(race, $<HTMLInputElement>("ghostMode").checked, activeChallenge);
     scene.add(ghosts.group);
+    curMedals = computeMedals(world, ghosts.track.spot);
   }
   st = s;
   stT = 0;
@@ -216,7 +246,11 @@ function menu() {
   const day = document.createElement("button");
   day.className = "map day";
   day.dataset.key = "day";
-  day.innerHTML = `<canvas width="200" height="200"></canvas><div><i>Isola del giorno · ${today.label}</i><b>${tm.name}</b><span>${tm.desc}</span><small>L'unica che conta per la classifica</small></div>`;
+  const dayM = isToday(world.map, world.seed) && curMedals ? curMedals : null;
+  const medalsHtml = dayM
+    ? `<div class="medals-row"><span>🏆 ${dayM.author.toFixed(1)}s</span><span>🥇 ${dayM.gold.toFixed(1)}s</span><span>🥈 ${dayM.silver.toFixed(1)}s</span><span>🥉 ${dayM.bronze.toFixed(1)}s</span></div>`
+    : "";
+  day.innerHTML = `<canvas width="200" height="200"></canvas><div><i>Isola del giorno · ${today.label}</i><b>${tm.name}</b><span>${tm.desc}</span><small>Sorgente unica · classifica a tempo</small>${medalsHtml}</div>`;
   box.appendChild(day);
   const strip = document.createElement("div");
   strip.className = "strip";
@@ -300,14 +334,120 @@ function loading(fn: () => void) {
     }));
   }, 420);
 }
+function renderChallengeBanner() {
+  const banner = $("challengeBanner");
+  if (!activeChallenge) {
+    banner.hidden = true;
+    return;
+  }
+  const mn = MAPS.find((m) => m.id === activeChallenge!.replay.map)?.name ?? activeChallenge.replay.map;
+  const sec = (ghostDuration(activeChallenge.replay) / 1000).toFixed(2);
+  $("challengeText").innerHTML = `⚔️ Sfida di <b>${esc(activeChallenge.nick || "Rivale")}</b> · ${sec} s su ${esc(mn)}`;
+  banner.hidden = false;
+}
+$("clearChallenge").onclick = () => {
+  activeChallenge = null;
+  renderChallengeBanner();
+  const u = new URL(location.href);
+  u.searchParams.delete("sfida");
+  history.replaceState(null, "", u.pathname + u.search);
+  sfx.ui();
+};
+
+// riavvio istantaneo (<50 ms): riusa isola, vegetazione e shader senza ricaricare
+function quickRestart(forceSpot?: number) {
+  if (online || !world) return;
+  const keepSpot =
+    forceSpot !== undefined
+      ? forceSpot
+      : activeChallenge && activeChallenge.replay.map === world.map && activeChallenge.replay.seed === world.seed
+        ? activeChallenge.replay.spot
+        : dailyRun
+          ? dailySpot(world)
+          : ghosts?.track.spot;
+  for (let i = 0; i < world.lakes.length; i++) {
+    const snap = worldLakesSnap[i];
+    if (snap) {
+      world.lakes[i].left = snap.left;
+      world.lakes[i].cur = snap.cur;
+    }
+  }
+  for (const p of world.puddles) p.alive = true;
+  scenery.resetPuddles();
+  scenery.syncLakes();
+  if (view) {
+    scene.remove(view.group);
+    disposeGroup(view.group);
+  }
+  if (fx) {
+    scene.remove(fx.group);
+    disposeGroup(fx.group);
+  }
+  if (drop) {
+    scene.remove(drop.group);
+    disposeGroup(drop.group);
+  }
+  if (ghosts) {
+    scene.remove(ghosts.group);
+    ghosts.dispose();
+    ghosts = null;
+  }
+  scenery.fogMats.length = baseFogMats;
+  race = new Race(world, name(), seed * 7 + Math.floor(Math.random() * 1000));
+  race.autopilot = Q.has("bot");
+  if (keepSpot !== undefined) placePlayerAtSpot(race, keepSpot);
+  curMedals = computeMedals(world, keepSpot ?? dailySpot(world));
+  scenery.wet.reset(race);
+  view = new StreamView(race, world, scenery.fogMats);
+  maps = new Maps(race, world);
+  fx = new Fx(world);
+  scenery.fogMats.push(...fx.fogMats);
+  fx.onFish = (x, z, big) => {
+    const [pan, vol] = where(x, z);
+    if (vol > 0.05) sfx.fish(pan, vol * (big ? 0.45 : 0.3));
+  };
+  drop = new Drop(race);
+  scene.add(view.group, fx.group, drop.group);
+  focus = race.meId;
+  acc = 0;
+  outT = -1;
+  endShown = false;
+  lastRank = 0;
+  paused = false;
+  wasBoost = false;
+  camInit = false;
+  slowT = 0;
+  timeScale = 1;
+  splitT = 0;
+  drinkAcc = 0;
+  drinkT = 0;
+  $("split").className = "";
+  $("sprint").hidden = true;
+  $("surgeTag").className = "";
+  $("surgeTag").textContent = "";
+  $("km").classList.remove("hot");
+  $("feed").innerHTML = "";
+  $("toasts").innerHTML = "";
+  $("pick").hidden = true;
+  $("spots").hidden = true;
+  caption("");
+  sfx.ui();
+  setState("play");
+  (window as any).game = { race, world, camera, renderer, scene, view, setState, get st() { return st; } };
+}
+
 $("play").onclick = () => {
   unlock();
   saveName();
   if (net.room) leaveLobby();
   sfx.ui();
+  const isFixed =
+    Boolean(activeChallenge && activeChallenge.replay.map === mapId && activeChallenge.replay.seed === seed) ||
+    isToday(mapId, seed);
   loading(() => {
     build();
-    startIntro();
+    if (isFixed) startCount();
+    else startIntro();
   });
 };
 $("reroll").onclick = () => {
@@ -338,16 +478,7 @@ $("again").onclick = () => {
     });
     return;
   }
-  const lastSpot = ghosts?.track.spot;
-  loading(() => {
-    build();
-    const spawn = lastSpot !== undefined ? world.spawns[lastSpot] : undefined;
-    if (spawn) {
-      const current = race.streams.find(s => s.x === spawn.x && s.z === spawn.z);
-      if (current) race.swap(race.player, current);
-    }
-    startIntro();
-  });
+  quickRestart();
 };
 $("toMenu").onclick = () => {
   if (online) net.send({ t: "leave" });
@@ -716,6 +847,40 @@ function events() {
         fx.ring(a.x, a.y, a.z, 4 + a.w, 0xffffff, 0.7);
         break;
       }
+      case "shove": {
+        const a = race.streams[e.a];
+        const b = race.streams[e.b];
+        const [pan, vol] = where(b.x, b.z);
+        if (vol > 0.02) {
+          fx.ring(b.x, b.y, b.z, 7 + a.w, 0xffd21f, 1.0);
+          view.burst(b.x, b.y, b.z, 0xffe066, 22, 11);
+        }
+        if (st === "menu") break;
+        if (a.id === F.id) {
+          toast(`Ondata! Spinto via <em>${esc(b.name)}</em>`);
+          sfx.cut(pan);
+          zoomKick = 0.85;
+        } else if (b.id === F.id) {
+          toast(`${esc(a.name)} ti ha spinto con l'ondata!`, true);
+          sfx.bump();
+          shake = 0.65;
+        }
+        break;
+      }
+      case "cascade": {
+        const a = race.streams[e.a];
+        const [pan, vol] = where(a.x, a.z);
+        if (vol > 0.02) {
+          fx.ring(a.x, a.y, a.z, 8 + a.w * 1.6, 0x7fe0ff, 1.3);
+          view.burst(a.x, a.y, a.z, 0xffffff, 32, 14);
+        }
+        if (a.id === F.id && st !== "menu") {
+          toast(`<em>CASCATA!</em> +25% velocità`);
+          sfx.boost();
+          zoomKick = 0.75;
+        } else if (vol > 0.25 && st !== "menu") sfx.far(pan, vol * 0.25);
+        break;
+      }
       case "absorb": {
         const a = race.streams[e.a];
         const b = race.streams[e.b];
@@ -762,8 +927,8 @@ function events() {
         fx.ring(a.x, 0, a.z, 10, 0xffffff, 1.8, 0.3);
         if (a.id === P.id && st !== "menu") {
           if (dailyRun && ((!race.autopilot && !Q.has("bot")) || Q.has("prova-classifica"))) {
-            const sc = a.m * 1e6;
-            lastSubmit = Promise.all([submit(sc), submit(sc, `${GAME}-${dailyRun}`)]).then((r) => r[1]);
+            const centis = Math.max(1, Math.round(a.endT * 100));
+            lastSubmit = Promise.all([submit(centis), submit(centis, `${GAME}-${dailyRun}`)]).then((r) => r[1]);
           }
           if (e.place === 1) {
             sfx.win();
@@ -829,57 +994,154 @@ function showEnd() {
   }
   ghosts?.finish(P);
   $("replayResult").textContent = ghosts?.result || "";
+  const medal = P.state === "sea" && curMedals ? medalFor(P.endT, curMedals) : null;
+  const nxt = P.state === "sea" && curMedals ? nextMedal(P.endT, curMedals) : null;
+  const medalEl = $("endMedal");
+  if (P.state === "sea" && curMedals) {
+    medalEl.hidden = false;
+    medalEl.innerHTML = medal
+      ? `<b>${medalLabel(medal)}</b>${nxt ? ` · −${nxt.gap.toFixed(2)} s per ${medalShort(nxt.kind)}` : " · Record battuto!"}`
+      : nxt
+        ? `Obiettivo ${medalShort(nxt.kind)}: <b>−${nxt.gap.toFixed(2)} s</b>`
+        : "";
+  } else {
+    medalEl.hidden = true;
+    medalEl.innerHTML = "";
+  }
   const publish = $<HTMLButtonElement>("publishReplay");
   publish.hidden = !ghosts?.canPublish;
   publish.disabled = false;
   publish.textContent = "Pubblica replay";
+  const shareBtn = $<HTMLButtonElement>("shareChallenge");
+  shareBtn.hidden = !ghosts?.canPublish;
+  shareBtn.disabled = false;
+  shareBtn.textContent = "⚔️ Sfida un amico";
   const t = P.endT;
   $("endStats").innerHTML = [
-    ["Tempo", `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`],
-    ["Litri bevuti", fmtL(P.stats.liters)],
-    ["Laghi", P.stats.lakes],
+    ["Tempo", P.state === "sea" ? fmtTime(Math.round(t * 100)) : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`],
+    ["Litri al mare", fmtL(P.m)],
+    ["Laghi · Cascate", `${P.stats.lakes} · ${P.stats.cascades}`],
     ["Tagli · assorbiti", `${P.stats.cuts} · ${P.stats.absorbed}`],
   ]
     .map(([a, b]) => `<div>${a}<b>${b}</b></div>`)
     .join("");
+  // cartolina stile Strava/Wordle
+  const cardData: PostcardData = {
+    world,
+    race,
+    player: P,
+    nick: name(),
+    dateLabel: dailyRun ? today.label : "Allenamento",
+    medal,
+    ghostDeltaText: ghosts?.result || undefined,
+    challengeNick: activeChallenge?.nick ?? null,
+  };
+  lastCardData = cardData;
+  lastCardCanvas = renderPostcard(cardData);
+  const prev = $<HTMLCanvasElement>("cardPreview");
+  const pctx = prev.getContext("2d")!;
+  pctx.clearRect(0, 0, prev.width, prev.height);
+  pctx.drawImage(lastCardCanvas, 0, 0, prev.width, prev.height);
+  $("cardRow").hidden = false;
   podium();
-  $("again").textContent = online ? "Ancora online" : "Rigioca";
+  $("again").textContent = online ? "Ancora online" : "Rigioca (R)";
   $("toMenu").textContent = online ? "Menu" : "Cambia mappa";
-  showBoard(P.state === "sea" ? Math.round(P.m * 1e6) : 0);
+  showBoard(P.state === "sea" ? Math.max(1, Math.round(P.endT * 100)) : 0);
 }
-// classifica della serie: i litri portati al mare (nick veri)
-async function showBoard(mine: number) {
+// classifica giornaliera a tempo (centesimi di secondo, vince il più veloce)
+async function showBoard(mineCentis: number) {
   const el = $("board");
-  el.innerHTML = mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b>` : "";
+  el.innerHTML = mineCentis ? `Tempo al mare: <b>${fmtTime(mineCentis)}</b>` : "";
   if (lastSubmit) await lastSubmit.catch(() => {});
   lastSubmit = null;
   const practice = dailyRun ? "" : `<small>Allenamento: in classifica conta solo l'isola del giorno</small><br>`;
-  if (!dailyRun) el.innerHTML = (mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b><br>` : "") + practice;
+  if (!dailyRun) el.innerHTML = (mineCentis ? `Tempo al mare: <b>${fmtTime(mineCentis)}</b><br>` : "") + practice;
   const b = await fetchBoard(5, `${GAME}-${dailyRun ?? today.key}`);
   if (!b || !b.rows.length) return;
+  const nextLine =
+    b.next && b.me && b.me.score > b.next.score
+      ? `<br><small>−${((b.me.score - b.next.score) / 100).toFixed(2)} s per superare ${esc(shownName(b.next))}</small>`
+      : "";
   el.innerHTML =
-    (mine ? `Hai portato al mare <b>${mine.toLocaleString("it-IT")} L</b><br>` : "") +
+    (mineCentis ? `Tempo al mare: <b>${fmtTime(mineCentis)}</b><br>` : "") +
     practice +
-    `<b>Classifica di oggi · ${today.label}</b><br>` +
-    b.rows.map((r) => `<span class="${r.me ? "me" : ""}">${r.rank}. ${esc(shownName(r))} · ${r.score.toLocaleString("it-IT")} L</span>`).join("<br>") +
-    (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${b.me.score.toLocaleString("it-IT")} L</span>` : "") +
+    `<b>Classifica del giorno · ${today.label}</b><br>` +
+    b.rows.map((r) => `<span class="${r.me ? "me" : ""}">${r.rank}. ${esc(shownName(r))} · ${fmtTime(r.score)}</span>`).join("<br>") +
+    (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${fmtTime(b.me.score)}</span>` : "") +
+    nextLine +
     (vgPlayer().nick ? "" : `<br><small>Scrivi il tuo nome nel menu per comparire in classifica</small>`);
 }
 $("publishReplay").onclick = async () => {
-  const current=ghosts;
+  const current = ghosts;
   if (!current?.canPublish) return;
-  const button=$<HTMLButtonElement>("publishReplay");
-  button.disabled=true;
-  button.textContent="Pubblicazione…";
+  const button = $<HTMLButtonElement>("publishReplay");
+  button.disabled = true;
+  button.textContent = "Pubblicazione…";
   try {
-    await current.publish();
-    if (ghosts===current) button.textContent="Replay pubblicato";
+    await current.publish(name());
+    if (ghosts === current) button.textContent = "Replay pubblicato";
   } catch {
-    if (ghosts===current) {
-      button.disabled=false;
-      button.textContent="Riprova a pubblicare";
+    if (ghosts === current) {
+      button.disabled = false;
+      button.textContent = "Riprova a pubblicare";
     }
   }
+};
+$("shareChallenge").onclick = async () => {
+  const current = ghosts;
+  if (!current?.canPublish) return;
+  const btn = $<HTMLButtonElement>("shareChallenge");
+  btn.disabled = true;
+  btn.textContent = "Creo link sfida…";
+  try {
+    const id = current.publicId || (await current.publish(name()));
+    const url = `${location.origin}${location.pathname}?sfida=${id}`;
+    if (lastCardData) lastCardData.challengeUrl = url;
+    const text = lastCardData ? buildShareText(lastCardData) : `Batti il mio fiume in Primo al Mare!\n${url}`;
+    let shared = false;
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+      try {
+        await navigator.share({ title: "Primo al Mare — Sfida", text, url });
+        shared = true;
+      } catch {
+        shared = false;
+      }
+    }
+    if (!shared) await navigator.clipboard?.writeText(url).catch(() => {});
+    if (ghosts === current) {
+      btn.disabled = false;
+      btn.textContent = shared ? "✓ Sfida inviata!" : "✓ Link sfida copiato!";
+      const pub = $<HTMLButtonElement>("publishReplay");
+      if (!pub.hidden) { pub.disabled = true; pub.textContent = "Replay pubblicato"; }
+      setTimeout(() => { if (ghosts === current) btn.textContent = "⚔️ Copia link sfida"; }, 2600);
+    }
+  } catch {
+    if (ghosts === current) {
+      btn.disabled = false;
+      btn.textContent = "Riprova link sfida";
+    }
+  }
+};
+function downloadCard() {
+  if (!lastCardCanvas) return;
+  const a = document.createElement("a");
+  a.download = `primo-al-mare-${world.map}-${dailyRun ?? seed}.png`;
+  a.href = lastCardCanvas.toDataURL("image/png");
+  a.click();
+  sfx.ui();
+}
+$("dlCard").onclick = downloadCard;
+$("cardPreview").onclick = downloadCard;
+$("copyText").onclick = async () => {
+  if (!lastCardData) return;
+  if (ghosts?.publicId && !lastCardData.challengeUrl) {
+    lastCardData.challengeUrl = `${location.origin}${location.pathname}?sfida=${ghosts.publicId}`;
+  }
+  const txt = buildShareText(lastCardData);
+  await navigator.clipboard?.writeText(txt).catch(() => {});
+  const btn = $("copyText");
+  btn.textContent = "✓ Copiato!";
+  setTimeout(() => (btn.textContent = "📋 Copia riepilogo"), 2000);
 };
 function podium() {
   const sea = race.streams.filter((s) => s.state === "sea").sort((a, b) => a.place - b.place).slice(0, 3);
@@ -913,6 +1175,11 @@ addEventListener("keydown", (e) => {
   if (k === "m" || k === "tab") {
     e.preventDefault();
     bigMap(!bigOn);
+  }
+  if (k === "r" && !online && (st === "play" || st === "count" || st === "end")) {
+    e.preventDefault();
+    quickRestart();
+    return;
   }
   if ((k === "p" || k === "escape") && (st === "play" || st === "count") && !online) {
     paused = !paused;
@@ -1234,7 +1501,9 @@ function hud(dt: number) {
   }
   lastRank = F.rank;
   rk.classList.toggle("top3", F.rank <= 3);
-  $("km").innerHTML = `<b>${race.km(F).toFixed(2)}</b> KM AL MARE`;
+  const kmNow = race.km(F);
+  $("km").innerHTML = `<b>${kmNow.toFixed(2)}</b> KM AL MARE`;
+  $("km").classList.toggle("hot", st === "play" && F.alive && kmNow <= 0.5);
   ($("lit").querySelector("b") as HTMLElement).textContent = fmtL(F.m);
   const alive = race.streams.filter((s) => s.alive).length;
   $("alive").textContent = st === "watch" ? `Guardi ${F.name} · ← → cambia · Invio torna` : `${alive} in gara · ${race.arrived} al mare`;
@@ -1242,10 +1511,53 @@ function hud(dt: number) {
   bar.style.width = `${frac * 100}%`;
   ($("boostBtn").querySelector("i") as HTMLElement).style.width = `${frac * 100}%`;
   $("boost").classList.toggle("on", F.boost);
-  const mini=$("mini").querySelector("canvas")!;
+  // badge scia / cascata
+  const surge = $("surgeTag");
+  if (st === "play" && F.alive && F.cascade) {
+    surge.textContent = "CASCATA! +25%";
+    surge.className = "on casc";
+  } else if (st === "play" && F.alive && F.draft) {
+    surge.textContent = "SCIA +20%";
+    surge.className = "on";
+  } else {
+    surge.className = "";
+    surge.textContent = "";
+  }
+  // volata finale (< 0.5 km)
+  const spEl = $("sprint");
+  if (st === "play" && F.alive && kmNow <= 0.5) {
+    const rivals = race.streams.filter((s) => s.id !== F.id && (s.alive || s.state === "sea"));
+    rivals.sort((a, b) => a.rank - b.rank);
+    const ref = F.rank === 1 ? rivals[0] : rivals.find((s) => s.rank === 1) ?? rivals[0];
+    spEl.hidden = false;
+    if (ref) {
+      const diffM = Math.max(1, Math.round(Math.abs(race.km(ref) - kmNow) * 1000));
+      if (F.rank === 1) {
+        spEl.classList.add("lead");
+        spEl.innerHTML = `VOLATA FINALE · <b>IN TESTA</b> +${diffM} m su ${esc(ref.name)}`;
+      } else {
+        spEl.classList.remove("lead");
+        spEl.innerHTML = `VOLATA FINALE · <b>−${diffM} m</b> da ${esc(ref.name)} (#1)`;
+      }
+    } else {
+      spEl.classList.add("lead");
+      spEl.innerHTML = `VOLATA FINALE · <b>ULTIMI ${Math.max(1, Math.round(kmNow * 1000))} m</b>`;
+    }
+  } else {
+    spEl.hidden = true;
+  }
+  const mini = $("mini").querySelector("canvas")!;
   maps.drawMini(mini, F.x, F.z, camYaw, 170, focus);
-  ghosts?.drawMini(mini,F.x,F.z,camYaw,170);
-  $("ghostTime").textContent=st==="play" ? ghosts?.target || "" : "";
+  ghosts?.drawMini(mini, F.x, F.z, camYaw, 170);
+  const gt = $("ghostTime");
+  if (st === "play" && ghosts) {
+    const gap = F.alive ? ghosts.liveGap(race.t, F) : null;
+    if (gap) {
+      const sign = gap.deltaSec <= 0 ? "−" : "+";
+      const cls = gap.deltaSec <= 0 ? "ahead" : "behind";
+      gt.innerHTML = `${esc(gap.against)} <span class="${cls}">${sign}${Math.abs(gap.deltaSec).toFixed(1)} s</span>`;
+    } else gt.textContent = ghosts.target || "";
+  } else gt.textContent = "";
   if (bigOn) maps.drawBig($("big").querySelector("canvas")!, focus);
 }
 
@@ -1268,6 +1580,10 @@ function frame(now: number) {
   if (capT > 0) {
     capT -= dt;
     if (capT <= 0) caption("");
+  }
+  if (splitT > 0) {
+    splitT -= dt;
+    if (splitT <= 0) $("split").className = "";
   }
   hintGap = Math.max(0, hintGap - dt);
   const P = race.player;
@@ -1344,7 +1660,19 @@ function frame(now: number) {
       }
       if (k >= 4) acc = 0;
     }
-    if (st==="play" && P.alive) ghosts?.record(race.t,P);
+    if (st === "play" && P.alive) {
+      ghosts?.record(race.t, P);
+      const sp = ghosts?.checkSplit(race.t, P);
+      if (sp) {
+        const el = $("split");
+        const ahead = sp.deltaSec <= 0;
+        const sign = ahead ? "−" : "+";
+        el.innerHTML = `${sign}${Math.abs(sp.deltaSec).toFixed(2)} s <small>${sp.pct}% vs ${esc(sp.against)}</small>`;
+        el.className = `on ${ahead ? "ahead" : "behind"}`;
+        splitT = 2.4;
+        sfx.rank(ahead);
+      }
+    }
     events();
     scenery.syncLakes();
     maps.update(dt);
@@ -1392,7 +1720,7 @@ function frame(now: number) {
   const alt = camera.position.y - world.surface(camera.position.x, camera.position.z);
   const kmSea = race.km(F);
   ambience({ speed: F.alive ? F.v : 0, width: F.w, on: F.alive && !paused && st !== "intro", altitude: alt, sea: Math.max(0, 1 - kmSea / 1.5), drinking: F.drinking > 0, boost: F.boost, menu: st === "menu" });
-  setIntensity(st === "play" && P.alive ? (P.rank <= 5 ? 0.35 : 0.2) + (P.boost ? 0.3 : 0) + (race.km(P) < 3 ? 0.3 : 0) + (P.rank <= 3 ? 0.2 : 0) : st === "count" ? 0.3 : 0.1);
+  setIntensity(st === "play" && P.alive ? (race.km(P) <= 0.5 ? 1 : (P.rank <= 5 ? 0.35 : 0.2) + (P.boost ? 0.3 : 0) + (race.km(P) < 3 ? 0.3 : 0) + (P.rank <= 3 ? 0.2 : 0)) : st === "count" ? 0.3 : 0.1);
   updateCamera(dt);
   ghosts?.update(race.t,st==="play");
   view.update(sdt, clock, camera.position);
@@ -1447,6 +1775,20 @@ setTimeout(() => {
   else {
     setState("menu");
     menu();
+    const sfida = Q.get("sfida");
+    if (sfida && /^[a-f0-9]{16}$/i.test(sfida)) {
+      fetchChallenge(sfida.toLowerCase()).then((ch) => {
+        if (!ch) return;
+        activeChallenge = ch;
+        mapId = ch.replay.map as MapId;
+        seed = ch.replay.seed;
+        build();
+        race.autopilot = true;
+        menu();
+        renderChallengeBanner();
+        markSel();
+      });
+    }
     const code = Q.get("stanza");
     if (code && /^[A-Za-z]{4}$/.test(code)) {
       $<HTMLInputElement>("code").value = code.toUpperCase();

@@ -9,6 +9,7 @@ const HC = 6; // cella della griglia degli scontri
 const G = Math.ceil(SIZE / HC);
 export const ACTIVE_TRAIL = 12; // tratto vicino alla testa in cui ci si scontra
 export const RATIO = 1.4; // quanto più grosso per tagliare l'altro
+export const BOOST_RATIO = 1.15; // soglia ridotta quando si attacca con l'ondata
 export const EAT = 0.34; // sotto questa proporzione vieni assorbito
 
 export const NICKS = [
@@ -27,6 +28,8 @@ export type Cause = "secco" | "assorbito";
 export type Ev =
   | { t: "absorb"; a: number; b: number } // a ha assorbito b
   | { t: "cut"; a: number; b: number; v: number } // a ha tagliato b, rubando v
+  | { t: "shove"; a: number; b: number } // ondata offensiva: spinta laterale
+  | { t: "cascade"; a: number } // salto in cascata su discesa ripida
   | { t: "dry"; a: number }
   | { t: "arrive"; a: number; place: number }
   | { t: "lake"; a: number; lake: number; v: number }
@@ -52,11 +55,14 @@ export class Stream {
   dist = 0;
   steer = 0;
   boost = false;
+  draft = false; // in scia sul letto scavato di un altro torrente (+20% velocità)
+  cascade = false; // in tuffo su una cascata ripida
+  cascadeCd = 0;
   stun = 0;
   hit = 0; // lampeggio dopo un taglio
   lakeT = -1; // lago che sta bevendo
   drinking = 0;
-  stats = { lakes: 0, absorbed: 0, cuts: 0, liters: 0, up: 0, cutLoss: 0, boost: 0, base: 0 };
+  stats = { lakes: 0, absorbed: 0, cuts: 0, cascades: 0, liters: 0, up: 0, cutLoss: 0, boost: 0, base: 0 };
   // bot
   brain: { skill: number; greed: number; speed: number; think: number; lake: number; lakeT: number; noise: number; wob: number };
   cool = new Map<number, number>();
@@ -238,6 +244,41 @@ export class Race {
     }
   }
 
+  // verifica se il torrente sta scivolando nella scia scavata di un rivale nella stessa direzione (+20% velocità)
+  private inDraft(s: Stream): boolean {
+    const rad = s.w * 0.5 + 3.5;
+    const c0x = Math.floor((s.x - rad + HALF) / HC);
+    const c1x = Math.floor((s.x + rad + HALF) / HC);
+    const c0z = Math.floor((s.z - rad + HALF) / HC);
+    const c1z = Math.floor((s.z + rad + HALF) / HC);
+    const fx = Math.cos(s.a);
+    const fz = Math.sin(s.a);
+    for (let cz = Math.max(0, c0z); cz <= Math.min(G - 1, c1z); cz++) {
+      for (let cx = Math.max(0, c0x); cx <= Math.min(G - 1, c1x); cx++) {
+        const a = this.hash[cx + cz * G];
+        if (!a) continue;
+        for (const e of a) {
+          const o = this.streams[e >> 12];
+          if (o === s) continue;
+          const idx = e & 4095;
+          if (idx < 1) continue;
+          const p = idx * 4;
+          if (o.dist - o.pts[p + 3] <= ACTIVE_TRAIL) continue;
+          const px = o.pts[p];
+          const pz = o.pts[p + 1];
+          const w = o.pts[p + 2];
+          const lim = s.w * 0.5 + w * 0.65 + 1.5;
+          if ((s.x - px) ** 2 + (s.z - pz) ** 2 > lim * lim) continue;
+          const tx = px - o.pts[p - 4];
+          const tz = pz - o.pts[p - 3];
+          const tl = Math.hypot(tx, tz);
+          if (tl > 0.01 && (fx * tx + fz * tz) / tl > 0.65) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   step(dt: number) {
     this.t += dt;
     const W = this.world;
@@ -247,20 +288,28 @@ export class Race {
       if (auto) this.think(s, dt);
       // fisica
       const [gx, gz] = W.gradient(s.x, s.z);
+      const gm = Math.hypot(gx, gz);
       const dx = Math.cos(s.a);
       const dz = Math.sin(s.a);
-      const along = gx * dx + gz * dz; // >0 salita
+      const along = gx * dx + gz * dz; // >0 salita, <0 discesa
       const big = Math.log2(1 + s.m * 4);
-      const vmax = (7.6 + 2.2 * big) * (s.boost ? 1.5 : 1) * s.brain.speed;
-      s.v += ((vmax - s.v) * 0.9 - along * 12) * dt;
-      s.v = clamp(s.v, 3, 21);
+      s.draft = this.t > 2 && this.inDraft(s);
+      s.cascade = along < -0.52 && gm > 0.58;
+      s.cascadeCd = Math.max(0, s.cascadeCd - dt);
+      if (s.cascade && s.cascadeCd <= 0) {
+        s.cascadeCd = 3.2;
+        s.stats.cascades++;
+        this.events.push({ t: "cascade", a: s.id });
+      }
+      const vmax = (7.6 + 2.2 * big) * (s.boost ? 1.5 : 1) * (s.draft ? 1.2 : 1) * (s.cascade ? 1.25 : 1) * s.brain.speed;
+      s.v += ((vmax - s.v) * 0.9 - along * (s.cascade ? 18 : 12)) * dt;
+      s.v = clamp(s.v, 3, 25);
       if (s.stun > 0) {
         s.stun -= dt;
         s.v *= 1 - 2.5 * dt;
       }
       s.hit = Math.max(0, s.hit - dt);
       // l'acqua scivola a valle da sola
-      const gm = Math.hypot(gx, gz);
       if (gm > 0.02) {
         const down = Math.atan2(-gz, -gx);
         // chi gioca deve guidare: da fermo la corrente lo porta meno di un bot (prima andava quasi da solo)
@@ -276,8 +325,8 @@ export class Race {
         s.x *= (HALF * 0.98) / rr;
         s.z *= (HALF * 0.98) / rr;
       }
-      // evaporazione: in salita e con l'ondata costa di più
-      const uphill = dt * Math.max(0, along) * 0.003;
+      // evaporazione: in salita e con l'ondata costa di più (in scia scivoli sul letto già bagnato)
+      const uphill = dt * Math.max(0, along) * 0.003 * (s.draft ? 0.6 : 1);
       const surge = s.boost ? dt * 0.028 : 0;
       const base = dt * (0.0012 + 0.0007 * s.m);
       s.stats.up += uphill;
@@ -372,9 +421,14 @@ export class Race {
           done = true;
           return true;
         }
-        if ((ratio > RATIO || ratio < 1 / RATIO) && Math.abs(s.m - o.m) > 0.12) {
-          // il più grosso taglia il più piccolo e gli ruba acqua
-          const [big, small] = ratio > 1 ? [s, o] : [o, s];
+        // Ondata offensiva: chi attiva SPAZIO abbassa la soglia per tagliare da 1.4 a 1.15 e spinge via i pari.
+        const sCutRatio = s.boost && !o.boost ? BOOST_RATIO : RATIO;
+        const oCutRatio = o.boost && !s.boost ? BOOST_RATIO : RATIO;
+        const sWinsCut = ratio > sCutRatio && (s.m - o.m > 0.12 || (s.boost && !o.boost && s.m - o.m > 0.04));
+        const oWinsCut = 1 / ratio > oCutRatio && (o.m - s.m > 0.12 || (o.boost && !s.boost && o.m - s.m > 0.04));
+        if (sWinsCut || oWinsCut) {
+          // il più grosso (o chi attacca con l'ondata) taglia il più piccolo e gli ruba acqua
+          const [big, small] = sWinsCut ? [s, o] : [o, s];
           const cd = big.cool.get(small.id) ?? 0;
           if (this.t > cd) {
             big.cool.set(small.id, this.t + 2);
@@ -393,12 +447,28 @@ export class Race {
               return true;
             }
           }
-          if (ratio > 1) return; // il grosso passa sopra
+          if (sWinsCut) return; // il grosso passa sopra
         }
-        // pari: rimbalzo
+        // pari: se uno ha l'ondata attiva spinge di lato il rivale mantenendo slancio
         const d = Math.sqrt(d2) || 0.01;
         const nx = dx / d;
         const nz = dz / d;
+        if (s.boost && !o.boost && idx >= o.n - 4) {
+          const cd = s.cool.get(o.id) ?? 0;
+          if (this.t > cd) {
+            s.cool.set(o.id, this.t + 1.2);
+            o.x -= nx * (R * 0.9 + 2.2);
+            o.z -= nz * (R * 0.9 + 2.2);
+            o.a = Math.atan2(-nz, -nx);
+            o.v *= 0.65;
+            o.stun = 0.45;
+            o.hit = 0.45;
+            s.v *= 0.92;
+            this.events.push({ t: "shove", a: s.id, b: o.id });
+            done = true;
+            return true;
+          }
+        }
         let vx = Math.cos(s.a);
         let vz = Math.sin(s.a);
         const dot = vx * nx + vz * nz;

@@ -110,6 +110,14 @@ export class WetMask {
     }
     if (any) this.tex.needsUpdate = true;
   }
+  reset(race: Race) {
+    this.race = race;
+    this.drawn = race.streams.map(() => 0);
+    this.t = 0;
+    this.ctx.fillStyle = "#000";
+    this.ctx.fillRect(0, 0, this.S, this.S);
+    this.tex.needsUpdate = true;
+  }
 }
 
 export type Scenery = {
@@ -121,6 +129,7 @@ export type Scenery = {
   noClouds: boolean; // vista dall'alto per scegliere il punto: le nuvole sfumano via
   update(t: number, camPos: THREE.Vector3, dt: number): void;
   hidePuddle(k: number): void;
+  resetPuddles(): void;
   syncLakes(): void;
 };
 
@@ -453,10 +462,15 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
     puddles.setMatrixAt(i, m4);
   }
   puddles.computeBoundingSphere();
+  const pudBase = new Float32Array(puddles.instanceMatrix.array);
   group.add(puddles);
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   const hidePuddle = (i: number) => {
     puddles.setMatrixAt(i, zero);
+    puddles.instanceMatrix.needsUpdate = true;
+  };
+  const resetPuddles = () => {
+    (puddles.instanceMatrix.array as Float32Array).set(pudBase);
     puddles.instanceMatrix.needsUpdate = true;
   };
 
@@ -538,6 +552,7 @@ export function buildScenery(w: World, race: Race, opts: { shadows: boolean; lit
     fogMats,
     clouds,
     hidePuddle,
+    resetPuddles,
     syncLakes,
     update(t, cam, dt) {
       time.value = t;
