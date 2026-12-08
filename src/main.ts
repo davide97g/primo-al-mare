@@ -17,6 +17,7 @@ import { Net, type Go, type RoomView } from "./net";
 import { GAME, board as fetchBoard, player as vgPlayer, setNick, shownName, submit } from "./scores";
 import { daily } from "./daily";
 import { Drop, FALL } from "./drop";
+import { RiverGhosts } from "./ghosts";
 
 const Q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -99,6 +100,7 @@ let mapId: MapId = (Q.get("map") as MapId) || today.map;
 let seed = Number(Q.get("seed") ?? (Q.has("map") ? (localStorage.getItem("pam-seed-" + mapId) ?? 1) : today.seed));
 let dailyRun: string | null = null; // la gara in corso è sull'isola del giorno: chiave AAAAMMGG
 const isToday = (m: MapId, s: number) => m === today.map && s === today.seed;
+let ghosts: RiverGhosts | null = null;
 let world: World;
 let race: Race;
 let scenery: Scenery;
@@ -132,6 +134,8 @@ const net = new Net();
 const name = () => (($<HTMLInputElement>("name").value || "TU").trim().slice(0, 14) || "TU");
 
 function build(go: Go | null = null) {
+  ghosts?.dispose();
+  ghosts = null;
   online = go;
   if (scenery) {
     scene.remove(scenery.group, view.group, veg.group, fx.group, drop.group);
@@ -178,6 +182,10 @@ function disposeGroup(g: THREE.Object3D) {
 }
 
 function setState(s: St) {
+  if (s === "play" && !ghosts && !race.autopilot && !Q.has("bot") && !Q.has("t")) {
+    ghosts = new RiverGhosts(race, $<HTMLInputElement>("ghostMode").checked);
+    scene.add(ghosts.group);
+  }
   st = s;
   stT = 0;
   $("menu").hidden = s !== "menu";
@@ -330,8 +338,14 @@ $("again").onclick = () => {
     });
     return;
   }
+  const lastSpot = ghosts?.track.spot;
   loading(() => {
     build();
+    const spawn = lastSpot !== undefined ? world.spawns[lastSpot] : undefined;
+    if (spawn) {
+      const current = race.streams.find(s => s.x === spawn.x && s.z === spawn.z);
+      if (current) race.swap(race.player, current);
+    }
     startIntro();
   });
 };
@@ -813,6 +827,12 @@ function showEnd() {
     r.className = "lose";
     why.innerHTML = P.alive && lostNet ? "Connessione persa" : P.alive ? "Gara chiusa" : P.cause === "secco" ? "Sei rimasto a secco" : `Assorbito da ${tag(race.streams[P.by >= 0 ? P.by : P.id])}`;
   }
+  ghosts?.finish(P);
+  $("replayResult").textContent = ghosts?.result || "";
+  const publish = $<HTMLButtonElement>("publishReplay");
+  publish.hidden = !ghosts?.canPublish;
+  publish.disabled = false;
+  publish.textContent = "Pubblica replay";
   const t = P.endT;
   $("endStats").innerHTML = [
     ["Tempo", `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`],
@@ -845,6 +865,22 @@ async function showBoard(mine: number) {
     (b.me && b.me.rank && b.me.rank > 5 ? `<br><span class="me">${b.me.rank}. tu · ${b.me.score.toLocaleString("it-IT")} L</span>` : "") +
     (vgPlayer().nick ? "" : `<br><small>Scrivi il tuo nome nel menu per comparire in classifica</small>`);
 }
+$("publishReplay").onclick = async () => {
+  const current=ghosts;
+  if (!current?.canPublish) return;
+  const button=$<HTMLButtonElement>("publishReplay");
+  button.disabled=true;
+  button.textContent="Pubblicazione…";
+  try {
+    await current.publish();
+    if (ghosts===current) button.textContent="Replay pubblicato";
+  } catch {
+    if (ghosts===current) {
+      button.disabled=false;
+      button.textContent="Riprova a pubblicare";
+    }
+  }
+};
 function podium() {
   const sea = race.streams.filter((s) => s.state === "sea").sort((a, b) => a.place - b.place).slice(0, 3);
   $("podium").innerHTML = sea.length ? sea.map((s) => `#${s.place} ${tag(s)} · ${s.endT.toFixed(1)} s`).join("<br>") : "Nessuno è ancora arrivato al mare";
@@ -1206,7 +1242,10 @@ function hud(dt: number) {
   bar.style.width = `${frac * 100}%`;
   ($("boostBtn").querySelector("i") as HTMLElement).style.width = `${frac * 100}%`;
   $("boost").classList.toggle("on", F.boost);
-  maps.drawMini($("mini").querySelector("canvas")!, F.x, F.z, camYaw, 170, focus);
+  const mini=$("mini").querySelector("canvas")!;
+  maps.drawMini(mini, F.x, F.z, camYaw, 170, focus);
+  ghosts?.drawMini(mini,F.x,F.z,camYaw,170);
+  $("ghostTime").textContent=st==="play" ? ghosts?.target || "" : "";
   if (bigOn) maps.drawBig($("big").querySelector("canvas")!, focus);
 }
 
@@ -1305,6 +1344,7 @@ function frame(now: number) {
       }
       if (k >= 4) acc = 0;
     }
+    if (st==="play" && P.alive) ghosts?.record(race.t,P);
     events();
     scenery.syncLakes();
     maps.update(dt);
@@ -1354,6 +1394,7 @@ function frame(now: number) {
   ambience({ speed: F.alive ? F.v : 0, width: F.w, on: F.alive && !paused && st !== "intro", altitude: alt, sea: Math.max(0, 1 - kmSea / 1.5), drinking: F.drinking > 0, boost: F.boost, menu: st === "menu" });
   setIntensity(st === "play" && P.alive ? (P.rank <= 5 ? 0.35 : 0.2) + (P.boost ? 0.3 : 0) + (race.km(P) < 3 ? 0.3 : 0) + (P.rank <= 3 ? 0.2 : 0) : st === "count" ? 0.3 : 0.1);
   updateCamera(dt);
+  ghosts?.update(race.t,st==="play");
   view.update(sdt, clock, camera.position);
   scenery.update(clock, camera.position, sdt);
   veg.update(clock, camera.position);
